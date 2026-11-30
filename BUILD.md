@@ -57,24 +57,26 @@ For complete caching documentation including CI/CD setup, see [MODEL_DOWNLOAD_CA
 
 **Download options:**
 
-Option A (Recommended): Use download script with cache
+Option A (Recommended): Use download script with automatic installation
 
 ```bash
-# Install HuggingFace CLI
-pip install huggingface-hub
-
-# Run download script (uses cache automatically)
+# Run download script (installs HuggingFace CLI if needed, uses cache automatically)
 bash download_model.sh
 
 # Cache enabled - future builds much faster!
 snapcraft --destructive-mode
 ```
 
+The script automatically installs the HuggingFace CLI using the official installer:
+```bash
+curl -LsSf https://hf.co/cli/install.sh | bash
+```
+
 Option B: Manual download with explicit cache
 
 ```bash
-# Install HuggingFace CLI
-pip install huggingface-hub
+# Install HuggingFace CLI using official installer
+curl -LsSf https://hf.co/cli/install.sh | bash
 
 # Navigate to the project directory
 cd privacy-filter-inference-snap

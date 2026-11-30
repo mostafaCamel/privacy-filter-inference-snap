@@ -31,14 +31,27 @@ echo -e "${BLUE}║   Privacy Filter Model Download & Cache Manager            �
 echo -e "${BLUE}╚════════════════════════════════════════════════════════════╝${NC}"
 echo ""
 
-# Check if huggingface-hub is installed
+# Check if huggingface-cli is installed
 if ! command -v huggingface-cli &> /dev/null; then
-    echo -e "${RED}❌ Error: huggingface-cli not found${NC}"
+    echo -e "${YELLOW}⚠️  HuggingFace CLI not found. Installing...${NC}"
     echo ""
-    echo "Install HuggingFace Hub CLI:"
-    echo "  pip install huggingface-hub"
+    
+    # Install using official installer script
+    echo -e "${BLUE}📥 Installing HuggingFace CLI...${NC}"
+    curl -LsSf https://hf.co/cli/install.sh | bash
+    
+    if ! command -v huggingface-cli &> /dev/null; then
+        echo -e "${RED}❌ Installation failed. Please ensure curl is installed.${NC}"
+        echo ""
+        echo "If the script doesn't add huggingface-cli to PATH, try:"
+        echo "  export PATH=\$HOME/.local/bin:\$PATH"
+        echo "  bash download_model.sh"
+        echo ""
+        exit 1
+    fi
+    
+    echo -e "${GREEN}✅ HuggingFace CLI installed successfully${NC}"
     echo ""
-    exit 1
 fi
 
 # Display configuration

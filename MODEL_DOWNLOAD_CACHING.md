@@ -75,8 +75,8 @@ huggingface-cli download openai/privacy-filter \
 **Before building, ensure HuggingFace CLI is installed:**
 
 ```bash
-# Install HuggingFace CLI
-pip install huggingface-hub
+# Install HuggingFace CLI using official installer
+curl -LsSf https://hf.co/cli/install.sh | bash
 
 # Verify cache will be used
 export HF_HOME=~/.cache/huggingface
@@ -248,8 +248,10 @@ FROM ubuntu:24.04
 # Install dependencies
 RUN apt-get update && apt-get install -y \
     snapcraft \
-    python3-pip \
-    && pip install huggingface-hub
+    curl
+
+# Install HuggingFace CLI
+RUN curl -LsSf https://hf.co/cli/install.sh | bash
 
 # Pre-download model
 RUN huggingface-cli download openai/privacy-filter \
@@ -299,8 +301,8 @@ However, Snapcraft's built-in cache doesn't directly support HuggingFace Hub. Us
 **Step 1: Initial Setup (One Time)**
 
 ```bash
-# Install HuggingFace CLI
-pip install huggingface-hub
+# Install HuggingFace CLI using official installer
+curl -LsSf https://hf.co/cli/install.sh | bash
 
 # Download model (creates cache automatically)
 bash download_model.sh
@@ -350,8 +352,8 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y snapcraft
-          pip install huggingface-hub
+          sudo apt-get install -y snapcraft curl
+          curl -LsSf https://hf.co/cli/install.sh | bash
       
       # Download model (uses cache if available)
       - name: Download model
@@ -384,8 +386,8 @@ build_snap:
       - ~/.cache/huggingface/hub/
   
   before_script:
-    - apt-get update && apt-get install -y snapcraft python3-pip
-    - pip install huggingface-hub
+    - apt-get update && apt-get install -y snapcraft curl
+    - curl -LsSf https://hf.co/cli/install.sh | bash
   
   script:
     - bash download_model.sh

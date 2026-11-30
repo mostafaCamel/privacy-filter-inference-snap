@@ -18,7 +18,6 @@ Welcome to the Privacy Filter Inference Snap project! This document serves as a 
 
 🌐 Integration & Deployment
 ├─ HARNESS_INTEGRATION.md                    ← Harness patterns (OpenCode, OMP)
-├─ KUBERNETES_OPENSTACK_DEPLOYMENT.md        ← K8s & OpenStack setup
 ├─ DEANONYMIZATION_AND_REMAPPING.md          ← ⚠️ CRITICAL: Masking vs De-anonymization
 └─ NETWORK_ENTITY_EXTENSION.md               ← Extend with IP/CIDR/hostname
 
@@ -56,6 +55,23 @@ Welcome to the Privacy Filter Inference Snap project! This document serves as a 
 - Testing procedures
 - Troubleshooting
 
+### ⭐ I want to integrate with my harness (OpenCode, OMP, etc.)
+👉 **[HARNESS_INTEGRATION.md](HARNESS_INTEGRATION.md)** + **[SNAP_API_REFERENCE.md](SNAP_API_REFERENCE.md)**
+- **NEW:** Anonymization endpoints: `/v1/anonymize`
+- **NEW:** De-anonymization endpoints: `/v1/deanonymize`
+- Python client examples
+- Complete 3-step workflow
+- Bash/cURL examples
+- Full API reference with examples
+
+### I need to understand the snap API endpoints
+👉 **[SNAP_API_REFERENCE.md](SNAP_API_REFERENCE.md)**
+- Complete API documentation
+- All endpoints with examples
+- Error handling
+- Testing guide
+- Best practices
+
 ### ⚡ I want faster builds (save 40-50 minutes!)
 👉 **[MODEL_DOWNLOAD_CACHING.md](MODEL_DOWNLOAD_CACHING.md)** + **[download_model.sh](download_model.sh)**
 - Automatic caching of 2.8GB model download
@@ -76,14 +92,6 @@ Welcome to the Privacy Filter Inference Snap project! This document serves as a 
 - When to use each approach
 - Implementation patterns
 - Security & compliance considerations
-
-### I want to deploy in Kubernetes or OpenStack
-👉 **[KUBERNETES_OPENSTACK_DEPLOYMENT.md](KUBERNETES_OPENSTACK_DEPLOYMENT.md)**
-- Kubernetes deployment YAML
-- OpenStack Heat templates
-- Multi-tenant isolation
-- HA, monitoring, logging setup
-- Secrets management
 
 ### I want to extend with network entity detection (IPs, CIDRs, hostnames)
 👉 **[NETWORK_ENTITY_EXTENSION.md](NETWORK_ENTITY_EXTENSION.md)**

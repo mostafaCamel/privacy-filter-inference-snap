@@ -44,15 +44,14 @@ Privacy Filter is a production-ready model for:
 Before building, download the Privacy Filter model weights:
 
 ```bash
-# Install huggingface_hub if not already installed
-pip install huggingface-hub
+# Install HuggingFace CLI using official installer
+curl -LsSf https://hf.co/cli/install.sh | bash
 
-# Download the model files
-huggingface-cli download openai/privacy-filter \
-  --local-dir components/privacy-filter-model/model/
+# Download the model files using the provided script
+bash download_model.sh
 ```
 
-Alternatively, download from: https://huggingface.co/openai/privacy-filter/tree/main
+Alternatively, download manually from: https://huggingface.co/openai/privacy-filter/tree/main
 
 ### Build Steps
 

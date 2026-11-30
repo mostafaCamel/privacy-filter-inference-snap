@@ -213,12 +213,10 @@ HF_HUB_VERSION=0.21.4
 parts:
   download-privacy-filter:
     plugin: shell
-    build-snaps:
-      - python
     build-packages:
-      - python3-pip
+      - curl
     build-steps:
-      - pip install huggingface-hub
+      - curl -LsSf https://hf.co/cli/install.sh | bash
       - |
         huggingface-cli download openai/privacy-filter \
           --revision main \
@@ -323,7 +321,7 @@ jobs:
       
       - name: Download Model
         run: |
-          pip install huggingface-hub
+          curl -LsSf https://hf.co/cli/install.sh | bash
           huggingface-cli download openai/privacy-filter \
             --revision main \
             --local-dir components/privacy-filter-model/model/

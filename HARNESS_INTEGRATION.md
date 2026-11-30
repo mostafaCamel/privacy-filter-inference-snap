@@ -1,44 +1,295 @@
 # Harness Integration Guide
 
-This guide explains how to integrate Privacy Filter with OpenCode, OMP, and other harnesses to build a complete PII detection pipeline.
+This guide explains how to integrate Privacy Filter with OpenCode, OMP, and other harnesses to build a complete PII detection & de-anonymization pipeline.
 
 ## Overview
 
-Privacy Filter can serve as a **PII detection & masking middleware** that sits between:
+Privacy Filter serves as a **PII detection & reversible masking middleware** that sits between:
 - **Input Harness** (OpenCode, OMP, Web UI) → Accepts user/application text
-- **Privacy Filter Snap** → Detects and masks PII
+- **Privacy Filter Snap** → Detects, masks, and de-anonymizes PII
 - **LLM Backend** (Local or Remote) → Processes sanitized text
+- **Output Harness** → Receives actionable, de-anonymized responses
 
-## Architecture: Harness → Privacy Filter → LLM
+## Architecture: Complete Round-Trip with De-anonymization
 
 ```
-┌─────────────────────┐
-│   Input Harness     │
-│  (OpenCode/OMP/UI)  │
-└──────────┬──────────┘
-           │
-           │ Raw Text
-           ↓
-┌─────────────────────────────────────────┐
-│   Privacy Filter Inference Snap         │
-│  (http://localhost:9090)                │
-│  - Detects PII entities                 │
-│  - Redacts sensitive information        │
-│  - Returns sanitized text               │
-└──────────┬──────────────────────────────┘
-           │
-           │ Sanitized Text
-           ↓
-┌─────────────────────┐
-│   LLM Backend       │
-│  (Local or Remote)  │
-│  - Processes safe   │
-│    text without PII │
-│  - Generates output │
-└─────────────────────┘
+┌─────────────────────────────────────────────────────────────┐
+│                     Your Harness                             │
+│            (OpenCode, OMP, Web UI, etc.)                    │
+└──────────┬────────────────────────────────────────┬────────┘
+           │                                        │
+           │ 1. Raw Question                        │ 5. Actionable Answer
+           │    (IPs, Hostnames, etc.)              │    (Real values restored)
+           ↓                                        │
+┌──────────────────────────────────────────────────┐│
+│  Privacy Filter Snap: Anonymize (Step 2)         ││
+│  POST /v1/anonymize                              ││
+│  ├─ Input: "Deploy to 192.168.1.100, prod-db-01"││
+│  ├─ Detect: IP, HOSTNAME entities                ││
+│  ├─ Create mapping: {[IP_0]: "192.168.1.100"}    ││
+│  ├─ Mask: "Deploy to [IP_0], [HOSTNAME_0]"      ││
+│  └─ Output: masked_text, request_id, mapping    ││
+└──────────┬───────────────────────────────────────┘│
+           │                                        │
+           │ 3. Send masked_text                    │
+           │    to LLM                              │
+           ↓                                        │
+     ┌──────────────┐                               │
+     │ LLM Backend  │                               │
+     │(Local/Remote)│                               │
+     └──────────────┘                               │
+           │                                        │
+           │ 4. LLM Response                        │
+           │    "[HOSTNAME_0] at [IP_0]..."         │
+           ↓                                        │
+┌──────────────────────────────────────────────────┐│
+│  Privacy Filter Snap: De-anonymize (Step 4)      ││
+│  POST /v1/deanonymize                            ││
+│  ├─ Input: "[HOSTNAME_0] at [IP_0]..."           ││
+│  ├─ request_id: (from step 2)                    ││
+│  ├─ Retrieve mapping                             ││
+│  ├─ Replace [IP_0] → 192.168.1.100               ││
+│  └─ Output: "prod-db-01 at 192.168.1.100..."    ││
+└──────────┬────────────────────────────────────────┘│
+           │                                        │
+           └────────────────────────────────────────┘
 ```
 
-## Configuration Options
+## ⭐ New Endpoints (Full Masking + De-anonymization Support)
+
+### Quick Reference
+
+| Endpoint | Method | Purpose |
+|----------|--------|---------|
+| `/v1/anonymize` | POST | Mask PII + create mapping |
+| `/v1/deanonymize` | POST | Restore original values |
+| `/v1/token-classification` | POST | Detect entities (raw, no masking) |
+| `/v1/mappings/{request_id}` | GET | Audit: retrieve stored mapping |
+| `/v1/mappings/{request_id}` | DELETE | Cleanup: delete stored mapping |
+| `/health` | GET | Health check |
+
+**📖 Full API Reference:** See [SNAP_API_REFERENCE.md](SNAP_API_REFERENCE.md)
+
+---
+
+## 🚀 Quick Start: 3-Step DevOps Workflow
+
+### Your Use Case: Deploy with Privacy
+
+```
+You ask:     "Deploy app to 192.168.1.100 (prod-db-01)"
+     ↓
+Snap masks:  "Deploy app to [IP_0] ([HOSTNAME_0])"
+     ↓
+LLM thinks:  "Generic IP/hostname, no problem"
+     ↓
+LLM says:    "Use [HOSTNAME_0] backup at [IP_0]"
+     ↓
+Snap restores: "Use prod-db-01 backup at 192.168.1.100"
+     ↓
+You act:     Deploy to prod-db-01 ✅
+```
+
+### Step 1: Anonymize User Input
+
+```bash
+curl -X POST http://localhost:9090/v1/anonymize \
+  -H "Content-Type: application/json" \
+  -d '{
+    "text": "Deploy my app to 192.168.1.100 on host prod-db-01. Use SSL on port 5432."
+  }'
+```
+
+**Response:**
+```json
+{
+  "request_id": "550e8400-e29b-41d4-a716-446655440000",
+  "masked_text": "Deploy my app to [IP_0] on host [HOSTNAME_0]. Use SSL on port 5432.",
+  "mapping": {
+    "[IP_0]": "192.168.1.100",
+    "[HOSTNAME_0]": "prod-db-01"
+  },
+  "entities": [
+    {"entity": "IP", "word": "192.168.1.100", "start": 23, "end": 37, "score": 0.98},
+    {"entity": "HOSTNAME", "word": "prod-db-01", "start": 48, "end": 58, "score": 0.95}
+  ]
+}
+```
+
+### Step 2: Send Masked Text to LLM
+
+**Save the `request_id` from Step 1!** You'll need it in Step 3.
+
+```python
+masked_text = "Deploy my app to [IP_0] on host [HOSTNAME_0]. Use SSL on port 5432."
+
+# Send to your LLM
+llm_response = llm_client.generate(masked_text)
+# LLM Output: "To deploy on [HOSTNAME_0] at [IP_0]: Use PostgreSQL replication..."
+```
+
+### Step 3: De-anonymize LLM Response
+
+```bash
+curl -X POST http://localhost:9090/v1/deanonymize \
+  -H "Content-Type: application/json" \
+  -d '{
+    "text": "To deploy on [HOSTNAME_0] at [IP_0]: Use PostgreSQL replication with write-ahead logging enabled.",
+    "request_id": "550e8400-e29b-41d4-a716-446655440000"
+  }'
+```
+
+**Response:**
+```json
+{
+  "text": "To deploy on prod-db-01 at 192.168.1.100: Use PostgreSQL replication with write-ahead logging enabled.",
+  "mapping": {
+    "[IP_0]": "192.168.1.100",
+    "[HOSTNAME_0]": "prod-db-01"
+  },
+  "request_id": "550e8400-e29b-41d4-a716-446655440000"
+}
+```
+
+✅ **Now you have actionable advice about your actual servers!**
+
+---
+
+## Python Client Example (Full Round-Trip)
+
+Here's a complete, production-ready Python client:
+
+```python
+import requests
+import json
+from typing import Tuple, Dict
+
+class PrivacyFilterHarness:
+    """Complete harness integration with masking + de-anonymization"""
+    
+    def __init__(self, snap_host="localhost", snap_port=9090, llm_client=None):
+        self.snap_base_url = f"http://{snap_host}:{snap_port}"
+        self.llm_client = llm_client  # Your LLM client
+    
+    def process_user_query(self, user_question: str) -> Tuple[str, str]:
+        """
+        Complete workflow: Anonymize → LLM → De-anonymize
+        
+        Args:
+            user_question: Raw question with IPs, hostnames, etc.
+        
+        Returns:
+            (final_response, request_id) for audit
+        """
+        # Step 1: Anonymize
+        print(f"\n[1/3] Anonymizing: {user_question}")
+        anon_response = self._anonymize(user_question)
+        masked_text = anon_response["masked_text"]
+        request_id = anon_response["request_id"]
+        mapping = anon_response["mapping"]
+        
+        print(f"      Masked: {masked_text}")
+        print(f"      Mapping: {mapping}")
+        print(f"      Request ID: {request_id}")
+        
+        # Step 2: Send to LLM
+        print(f"\n[2/3] Sending to LLM...")
+        llm_response = self.llm_client.generate(masked_text)
+        print(f"      LLM Response: {llm_response}")
+        
+        # Step 3: De-anonymize
+        print(f"\n[3/3] De-anonymizing...")
+        final_response = self._deanonymize(llm_response, request_id)
+        print(f"      Final Response: {final_response}")
+        
+        return final_response, request_id
+    
+    def _anonymize(self, text: str) -> Dict:
+        """Call /v1/anonymize endpoint"""
+        response = requests.post(
+            f"{self.snap_base_url}/v1/anonymize",
+            json={"text": text, "aggregation_strategy": "simple"}
+        )
+        response.raise_for_status()
+        return response.json()
+    
+    def _deanonymize(self, text: str, request_id: str) -> str:
+        """Call /v1/deanonymize endpoint"""
+        response = requests.post(
+            f"{self.snap_base_url}/v1/deanonymize",
+            json={"text": text, "request_id": request_id}
+        )
+        response.raise_for_status()
+        return response.json()["text"]
+    
+    def get_audit_log(self, request_id: str) -> Dict:
+        """Retrieve mapping for audit purposes"""
+        response = requests.get(
+            f"{self.snap_base_url}/v1/mappings/{request_id}"
+        )
+        response.raise_for_status()
+        return response.json()
+
+# Usage Example
+if __name__ == "__main__":
+    harness = PrivacyFilterHarness(llm_client=your_llm_client)
+    
+    user_input = "Deploy app to 10.0.0.1 on prod-db-01 with backup to 10.0.0.2 on prod-db-02"
+    
+    final_answer, request_id = harness.process_user_query(user_input)
+    
+    # Save audit log
+    audit = harness.get_audit_log(request_id)
+    print(f"\nAudit Log:\n{json.dumps(audit, indent=2)}")
+```
+
+---
+
+## Bash/cURL Workflow (For Testing)
+
+```bash
+#!/bin/bash
+
+# Configuration
+SNAP_URL="http://localhost:9090"
+LLM_URL="http://your-llm:8000"
+
+# Step 1: Anonymize
+echo "=== Step 1: Anonymizing ==="
+ANON_RESPONSE=$(curl -s -X POST "$SNAP_URL/v1/anonymize" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "text": "Configure 192.168.1.1 (router-01) and 10.0.0.1 (switch-01) with VLAN 100"
+  }')
+
+REQUEST_ID=$(echo "$ANON_RESPONSE" | jq -r '.request_id')
+MASKED_TEXT=$(echo "$ANON_RESPONSE" | jq -r '.masked_text')
+
+echo "Request ID: $REQUEST_ID"
+echo "Masked Text: $MASKED_TEXT"
+
+# Step 2: Send to LLM
+echo -e "\n=== Step 2: Sending to LLM ==="
+LLM_RESPONSE=$(curl -s -X POST "$LLM_URL/chat/completions" \
+  -H "Content-Type: application/json" \
+  -d "{\"prompt\": \"$MASKED_TEXT\"}" | jq -r '.response')
+
+echo "LLM Response: $LLM_RESPONSE"
+
+# Step 3: De-anonymize
+echo -e "\n=== Step 3: De-anonymizing ==="
+FINAL_RESPONSE=$(curl -s -X POST "$SNAP_URL/v1/deanonymize" \
+  -H "Content-Type: application/json" \
+  -d "{
+    \"text\": \"$LLM_RESPONSE\",
+    \"request_id\": \"$REQUEST_ID\"
+  }")
+
+echo "Final Response:"
+echo "$FINAL_RESPONSE" | jq '.text'
+```
+
+---
 
 ### Environment Variables
 
