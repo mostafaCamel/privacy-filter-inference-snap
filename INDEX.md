@@ -1,5 +1,7 @@
 # Privacy Filter Inference Snap - Documentation Index
 
+**📌 NEW:** See [REPOSITORY_SUMMARY.md](REPOSITORY_SUMMARY.md) for a complete overview including critical decisions, security checklist, and implementation phases.
+
 Welcome to the Privacy Filter Inference Snap project! This document serves as a navigation guide for all project documentation.
 
 ## 📚 Documentation Structure
