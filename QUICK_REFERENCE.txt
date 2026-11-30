@@ -1,0 +1,218 @@
+╔═══════════════════════════════════════════════════════════════════════════╗
+║                                                                           ║
+║          PRIVACY FILTER INFERENCE SNAP - QUICK REFERENCE GUIDE           ║
+║                                                                           ║
+╚═══════════════════════════════════════════════════════════════════════════╝
+
+🎯 FIND WHAT YOU NEED IN 30 SECONDS:
+
+WHO ARE YOU?                           WHAT TO READ
+─────────────────────────────────────────────────────────────────────────
+👤 I'm new here                        → 00_START_HERE.md
+👤 I need a central reference          → REPOSITORY_SUMMARY.md
+👤 I need quick examples               → QUICKSTART.md
+👤 I want overview of features         → README.md
+
+🏗️ I'm building the snap
+  ├─ Full build process              → BUILD.md
+  ├─ Verify build worked             → VALIDATION_CHECKLIST.md
+  ├─ Understand components           → PROJECT_SUMMARY.md
+  └─ Develop/modify code             → DEVELOP.md
+
+🔗 I'm integrating with harness
+  ├─ Harness patterns (OpenCode, OMP)→ HARNESS_INTEGRATION.md
+  ├─ ⚠️ Masking vs de-anonymization  → DEANONYMIZATION_AND_REMAPPING.md
+  ├─ Extend with network entities    → NETWORK_ENTITY_EXTENSION.md
+  └─ Track model versions            → HUGGINGFACE_VERSIONING.md
+
+☁️ I'm deploying to Kubernetes
+  ├─ Deployment YAML                 → KUBERNETES_OPENSTACK_DEPLOYMENT.md
+  ├─ HA, monitoring, logging         → KUBERNETES_OPENSTACK_DEPLOYMENT.md
+  ├─ Secrets management              → KUBERNETES_OPENSTACK_DEPLOYMENT.md
+  └─ Multi-tenant isolation          → KUBERNETES_OPENSTACK_DEPLOYMENT.md
+
+☁️ I'm deploying to OpenStack
+  ├─ Heat template                   → KUBERNETES_OPENSTACK_DEPLOYMENT.md
+  ├─ Networking & security           → KUBERNETES_OPENSTACK_DEPLOYMENT.md
+  ├─ Instance configuration          → KUBERNETES_OPENSTACK_DEPLOYMENT.md
+  └─ Floating IPs & firewall         → KUBERNETES_OPENSTACK_DEPLOYMENT.md
+
+🏛️ I'm designing/architecting
+  ├─ System design & data flow       → ARCHITECTURE.md
+  ├─ Components & dependencies       → PROJECT_SUMMARY.md
+  ├─ Deployment patterns             → KUBERNETES_OPENSTACK_DEPLOYMENT.md
+  └─ Security & compliance           → REPOSITORY_SUMMARY.md
+
+═══════════════════════════════════════════════════════════════════════════
+
+⚠️ CRITICAL DECISIONS (Read BEFORE Production):
+
+1. MASKING vs DE-ANONYMIZATION?
+   Current: Input → "My email is john@example.com"
+            Output → "My email is [REDACTED]"
+            Can't recover original ❌
+   
+   Optional: Input → "My email is john@example.com"
+             Output → "My email is [EMAIL_0]"
+             Mapping → {"EMAIL_0": "john@example.com"}
+             Can inject back ✓
+   
+   READ: DEANONYMIZATION_AND_REMAPPING.md
+
+2. DEPLOYMENT ARCHITECTURE?
+   Local: Harness → Privacy Filter (pod-local) → LLM
+          ✓ Secure, ✗ Resource-heavy
+   
+   Central: Harness → Privacy Filter (shared) → LLM
+            ✓ Efficient, ✗ Needs encryption
+   
+   READ: KUBERNETES_OPENSTACK_DEPLOYMENT.md
+
+3. HARDWARE ENGINE?
+   CPU (default): Works everywhere, slower inference
+   GPU (optional): Much faster, requires NVIDIA hardware
+   
+   READ: BUILD.md
+
+═══════════════════════════════════════════════════════════════════════════
+
+📚 ALL DOCUMENTATION:
+
+START HERE
+├─ 00_START_HERE.md                      (Getting started)
+└─ REPOSITORY_SUMMARY.md                 (Central reference)
+
+QUICK STARTS
+├─ QUICKSTART.md                         (5-minute intro)
+├─ README.md                             (Feature overview)
+└─ BUILD.md                              (Build process)
+
+INTEGRATION GUIDES
+├─ HARNESS_INTEGRATION.md                (Harness patterns)
+├─ DEANONYMIZATION_AND_REMAPPING.md      (⚠️ CRITICAL decision)
+├─ NETWORK_ENTITY_EXTENSION.md           (Custom entities)
+└─ HUGGINGFACE_VERSIONING.md             (Model versioning)
+
+DEPLOYMENT GUIDES
+├─ KUBERNETES_OPENSTACK_DEPLOYMENT.md    (K8s & OpenStack)
+└─ VALIDATION_CHECKLIST.md               (Build verification)
+
+ARCHITECTURE & DESIGN
+├─ ARCHITECTURE.md                       (System design)
+├─ PROJECT_SUMMARY.md                    (Components)
+├─ INDEX.md                              (Navigation)
+└─ DEVELOP.md                            (Development)
+
+═══════════════════════════════════════════════════════════════════════════
+
+🚀 TYPICAL WORKFLOWS:
+
+WORKFLOW 1: "I want to build it"
+  1. Install snapcraft
+  2. Read: BUILD.md
+  3. Run: snapcraft --destructive-mode
+  4. Verify: VALIDATION_CHECKLIST.md
+  ✓ Done! Now go to Workflow 2
+
+WORKFLOW 2: "I want to integrate with my app"
+  1. Read: HARNESS_INTEGRATION.md
+  2. Decide: Masking or De-anonymization (DEANONYMIZATION_AND_REMAPPING.md)
+  3. Code: Use Python client examples
+  4. Test: Wire Privacy Filter between harness and LLM
+  ✓ Done! Now go to Workflow 3
+
+WORKFLOW 3: "I want to deploy to production"
+  Choose A or B:
+  
+  A. KUBERNETES:
+    1. Read: KUBERNETES_OPENSTACK_DEPLOYMENT.md
+    2. Customize: K8s YAML templates
+    3. Deploy: kubectl apply -f deployment.yaml
+    4. Monitor: Use provided monitoring setup
+    ✓ Done!
+  
+  B. OPENSTACK:
+    1. Read: KUBERNETES_OPENSTACK_DEPLOYMENT.md
+    2. Customize: Heat template
+    3. Deploy: heat stack-create
+    4. Monitor: Use provided monitoring setup
+    ✓ Done!
+
+═══════════════════════════════════════════════════════════════════════════
+
+📊 DOCUMENTATION AT A GLANCE:
+
+Lines:    6,140+ across 15 files
+Size:     170 KB total
+Guides:   12 comprehensive documents
+Sections: 158+ topics covered
+
+BUILD PROCESS:
+  - Prerequisites & setup
+  - Engine selection (CPU vs GPU)
+  - Build commands
+  - Testing & validation
+
+INTEGRATION:
+  - Harness patterns (OpenCode, OMP, custom)
+  - Python client examples
+  - OpenAI-compatible API
+  - Security considerations
+
+DEPLOYMENT:
+  - Kubernetes: Deployment, StatefulSet, Service, HPA
+  - OpenStack: Heat template, security, networking
+  - HA & monitoring setup
+  - Secrets management
+
+EXTENSIONS:
+  - Network entity detection (IPs, CIDRs, hostnames)
+  - Custom entity types
+  - Fine-tuning approach
+  - Configuration options
+
+═══════════════════════════════════════════════════════════════════════════
+
+✨ WHAT'S INCLUDED:
+
+✓ Production-ready snap package
+✓ Core26 (modern Ubuntu LTS, NOT core24)
+✓ OpenAI Privacy Filter model
+✓ ONNX Runtime + FastAPI server
+✓ CPU-first with GPU option
+✓ Kubernetes deployment templates
+✓ OpenStack Heat template
+✓ Harness integration patterns
+✓ De-anonymization implementation guide
+✓ Network entity extension examples
+✓ Model versioning best practices
+✓ Security & compliance checklists
+✓ Monitoring & logging setup
+✓ HA configuration
+✓ Secrets management
+
+═══════════════════════════════════════════════════════════════════════════
+
+🎯 ENTRY POINTS:
+
+DEFAULT ENTRY POINT
+  → 00_START_HERE.md
+
+IF YOU PREFER COMPREHENSIVE OVERVIEW
+  → REPOSITORY_SUMMARY.md
+
+IF YOU PREFER NAVIGATION BY TOPIC
+  → INDEX.md
+
+═══════════════════════════════════════════════════════════════════════════
+
+💡 TIPS:
+
+• All documentation is written assuming different audience levels
+• Start with the entry point for your role
+• Cross-references link to related documentation
+• Critical sections marked with ⚠️
+• Code examples provided for most patterns
+• Security considerations integrated throughout
+
+═══════════════════════════════════════════════════════════════════════════
