@@ -1,7 +1,7 @@
 #!/bin/bash -eux
 
-# Simple inference server wrapper for ONNX Runtime
-# This demonstrates running the model for token classification
+# Inference server with Privacy Filter model for token classification
+# Provides: entity detection, masking with remapping, and de-anonymization
 
 port="${1:-9090}"
 
@@ -14,8 +14,9 @@ export PYTHONPATH="$PYTHONPATH:$COMPONENT/usr/lib/python3.12/site-packages"
 exec python3 << 'EOF'
 import os
 import json
+import uuid
 from pathlib import Path
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from transformers import pipeline
 import uvicorn
 
@@ -29,6 +30,76 @@ classifier = pipeline(
     aggregation_strategy="simple"
 )
 
+# In-memory storage for mappings (request_id -> mapping dict)
+# In production, consider Redis or persistent storage
+mappings_store = {}
+
+
+def _extract_entities(text: str, aggregation_strategy: str = "simple"):
+    """Extract PII entities from text"""
+    result = classifier(text, aggregation_strategy=aggregation_strategy)
+    return result
+
+
+def _create_mapping(entities: list) -> dict:
+    """
+    Create a mapping dictionary from entities
+    Format: {[ENTITY_TYPE_N]: "original_value"}
+    """
+    mapping = {}
+    entity_counters = {}
+    
+    for entity in entities:
+        entity_type = entity.get("entity", "UNKNOWN")
+        
+        # Clean entity type (remove prefixes like "private_")
+        clean_type = entity_type.replace("private_", "").replace("B-", "").replace("I-", "").upper()
+        
+        # Count occurrences of this entity type
+        if clean_type not in entity_counters:
+            entity_counters[clean_type] = 0
+        else:
+            entity_counters[clean_type] += 1
+        
+        # Create variable name: [PERSON_0], [EMAIL_1], etc.
+        var_name = f"[{clean_type}_{entity_counters[clean_type]}]"
+        entity_value = entity.get("word", "")
+        
+        mapping[var_name] = entity_value
+    
+    return mapping
+
+
+def _mask_text_with_mapping(text: str, entities: list, mapping: dict) -> str:
+    """
+    Replace entities in text with variable names
+    Processes entities in reverse order to maintain indices
+    """
+    masked_text = text
+    
+    # Sort entities by position (reverse) to maintain string indices
+    sorted_entities = sorted(entities, key=lambda x: x.get("start", 0), reverse=True)
+    
+    for entity in sorted_entities:
+        entity_type = entity.get("entity", "UNKNOWN")
+        clean_type = entity_type.replace("private_", "").replace("B-", "").replace("I-", "").upper()
+        entity_value = entity.get("word", "")
+        
+        # Find corresponding variable name in mapping
+        var_name = None
+        for mapped_var, mapped_val in mapping.items():
+            if mapped_val == entity_value and clean_type in mapped_var:
+                var_name = mapped_var
+                break
+        
+        if var_name:
+            start = entity.get("start", 0)
+            end = entity.get("end", 0)
+            masked_text = masked_text[:start] + var_name + masked_text[end:]
+    
+    return masked_text
+
+
 @app.get("/v1/models")
 def list_models():
     return {
@@ -36,17 +107,174 @@ def list_models():
         "data": [{"id": "openai/privacy-filter", "object": "model"}]
     }
 
+
 @app.post("/v1/token-classification")
-def classify(request: dict):
+def classify_endpoint(request: dict):
+    """
+    Original endpoint: Detect PII entities without masking
+    
+    Request: {"text": "...", "aggregation_strategy": "simple"}
+    Returns: List of detected entities
+    """
     text = request.get("text", "")
     aggregation = request.get("aggregation_strategy", "simple")
     
     result = classifier(text, aggregation_strategy=aggregation)
     return result
 
+
+@app.post("/v1/anonymize")
+def anonymize_endpoint(request: dict):
+    """
+    Mask text with reversible remapping
+    
+    Request:
+    {
+      "text": "Deploy to 192.168.1.100, prod-db-01",
+      "aggregation_strategy": "simple"
+    }
+    
+    Response:
+    {
+      "request_id": "uuid-here",
+      "masked_text": "Deploy to [IP_0], [HOSTNAME_0]",
+      "mapping": {
+        "[IP_0]": "192.168.1.100",
+        "[HOSTNAME_0]": "prod-db-01"
+      },
+      "entities": [
+        {"entity": "IP", "word": "192.168.1.100", "start": 10, "end": 24, "score": 0.95}
+      ]
+    }
+    """
+    text = request.get("text", "")
+    aggregation = request.get("aggregation_strategy", "simple")
+    
+    if not text:
+        raise HTTPException(status_code=400, detail="text field is required")
+    
+    # Extract entities
+    entities = _extract_entities(text, aggregation)
+    
+    # Create mapping
+    mapping = _create_mapping(entities)
+    
+    # Mask text
+    masked_text = _mask_text_with_mapping(text, entities, mapping)
+    
+    # Generate request_id and store mapping
+    request_id = str(uuid.uuid4())
+    mappings_store[request_id] = mapping
+    
+    return {
+        "request_id": request_id,
+        "masked_text": masked_text,
+        "mapping": mapping,
+        "entities": entities
+    }
+
+
+@app.post("/v1/deanonymize")
+def deanonymize_endpoint(request: dict):
+    """
+    Replace masked variables with original values
+    
+    Request:
+    {
+      "text": "Configure [HOSTNAME_0] at [IP_0]",
+      "request_id": "uuid-from-anonymize"
+    }
+    
+    Response:
+    {
+      "text": "Configure prod-db-01 at 192.168.1.100",
+      "mapping": {
+        "[IP_0]": "192.168.1.100",
+        "[HOSTNAME_0]": "prod-db-01"
+      },
+      "request_id": "uuid-here"
+    }
+    """
+    text = request.get("text", "")
+    request_id = request.get("request_id", "")
+    
+    if not text or not request_id:
+        raise HTTPException(status_code=400, detail="text and request_id fields are required")
+    
+    # Retrieve mapping
+    mapping = mappings_store.get(request_id)
+    if not mapping:
+        raise HTTPException(
+            status_code=404, 
+            detail=f"Mapping not found for request_id: {request_id}. Mapping may have expired."
+        )
+    
+    # Replace all variables with original values
+    deanonymized_text = text
+    for var_name, original_value in mapping.items():
+        deanonymized_text = deanonymized_text.replace(var_name, original_value)
+    
+    return {
+        "text": deanonymized_text,
+        "mapping": mapping,
+        "request_id": request_id
+    }
+
+
+@app.get("/v1/mappings/{request_id}")
+def get_mapping(request_id: str):
+    """
+    Retrieve stored mapping for audit/debugging
+    
+    Response:
+    {
+      "request_id": "uuid",
+      "mapping": {
+        "[IP_0]": "192.168.1.100",
+        "[HOSTNAME_0]": "prod-db-01"
+      }
+    }
+    """
+    mapping = mappings_store.get(request_id)
+    if not mapping:
+        raise HTTPException(status_code=404, detail=f"Mapping not found for request_id: {request_id}")
+    
+    return {
+        "request_id": request_id,
+        "mapping": mapping
+    }
+
+
+@app.delete("/v1/mappings/{request_id}")
+def delete_mapping(request_id: str):
+    """
+    Delete stored mapping (for cleanup)
+    """
+    if request_id not in mappings_store:
+        raise HTTPException(status_code=404, detail=f"Mapping not found for request_id: {request_id}")
+    
+    del mappings_store[request_id]
+    return {
+        "status": "deleted",
+        "request_id": request_id
+    }
+
+
+@app.get("/v1/mappings")
+def list_mappings():
+    """
+    List all stored mappings (for debugging)
+    """
+    return {
+        "count": len(mappings_store),
+        "request_ids": list(mappings_store.keys())
+    }
+
+
 @app.get("/health")
 def health():
     return {"status": "ok", "model": "openai/privacy-filter"}
+
 
 if __name__ == "__main__":
     port = int(os.getenv("PORT", 9090))
