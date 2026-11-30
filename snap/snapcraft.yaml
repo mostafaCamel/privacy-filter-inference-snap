@@ -1,6 +1,7 @@
 name: privacy-filter
 base: core26
 version: '1.0'
+title: Privacy Filter Inference Snap
 summary: OpenAI Privacy Filter for PII detection and masking
 description: |
   Privacy Filter is a bidirectional token-classification model for detecting
@@ -10,6 +11,12 @@ description: |
   
   This snap provides an inference server with the Privacy Filter model using
   ONNX runtime for efficient execution on CPUs and GPUs.
+
+contact: https://github.com/openai/privacy-filter
+license: Apache-2.0
+source-code: https://github.com/mostafaCamel/privacy-filter-inference-snap
+website: https://huggingface.co/openai/privacy-filter
+issues: https://github.com/mostafaCamel/privacy-filter-inference-snap/issues
 
 grade: stable
 confinement: strict
@@ -36,25 +43,28 @@ parts:
 
   # ONNX Runtime and inference server dependencies
   onnx-dependencies:
-    plugin: python
-    source: .
-    python-packages:
-      - onnxruntime>=1.16.0
-      - transformers>=4.30.0
-      - torch>=2.0
-      - numpy>=1.21.0
-      - pydantic>=2.0
-      - uvicorn
-      - fastapi
-      - aiofiles
-      - python-multipart
-      - pydantic-settings
+    plugin: nil
+    build-packages:
+      - python3-pip
+      - build-essential
+      - libssl-dev
     stage-packages:
       - libssl3
       - ca-certificates
       - python3
-    organize:
-      "lib/python3.12/site-packages": usr/lib/python3.12/site-packages
+    override-build: |
+      pip install --target=$CRAFT_PART_INSTALL/usr/lib/python3.12/site-packages \
+        --no-cache-dir \
+        onnxruntime>=1.16.0 \
+        transformers>=4.30.0 \
+        torch>=2.0 \
+        numpy>=1.21.0 \
+        pydantic>=2.0 \
+        uvicorn \
+        fastapi \
+        aiofiles \
+        python-multipart \
+        pydantic-settings
 
   # Component local files
   component-local-files:
