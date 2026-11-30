@@ -31,8 +31,8 @@ echo -e "${BLUE}║   Privacy Filter Model Download & Cache Manager            �
 echo -e "${BLUE}╚════════════════════════════════════════════════════════════╝${NC}"
 echo ""
 
-# Check if huggingface-cli is installed
-if ! command -v huggingface-cli &> /dev/null; then
+# Check if hf is installed
+if ! command -v hf &> /dev/null; then
     echo -e "${YELLOW}⚠️  HuggingFace CLI not found. Installing...${NC}"
     echo ""
     
@@ -40,10 +40,10 @@ if ! command -v huggingface-cli &> /dev/null; then
     echo -e "${BLUE}📥 Installing HuggingFace CLI...${NC}"
     curl -LsSf https://hf.co/cli/install.sh | bash
     
-    if ! command -v huggingface-cli &> /dev/null; then
-        echo -e "${RED}❌ Installation failed. Please ensure curl is installed.${NC}"
+    if ! command -v hf &> /dev/null; then
+        echo -e "${RED}❌ Installation failed. Please ensure hf is installed.${NC}"
         echo ""
-        echo "If the script doesn't add huggingface-cli to PATH, try:"
+        echo "If the script doesn't add hf to PATH, try:"
         echo "  export PATH=\$HOME/.local/bin:\$PATH"
         echo "  bash download_model.sh"
         echo ""
@@ -68,7 +68,7 @@ mkdir -p "$LOCAL_DIR"
 
 # Check cache status before download
 echo -e "${BLUE}📂 Checking HuggingFace Hub cache...${NC}"
-if huggingface-cli scan-cache 2>/dev/null | grep -q "openai/privacy-filter"; then
+if hf cache-dir 2>/dev/null | grep -q "$HF_HOME" || [ -d "$HF_HOME/models--openai--privacy-filter" ]; then
     echo -e "${GREEN}✅ Cache found for Privacy Filter model${NC}"
     CACHE_EXISTS=true
 else
@@ -88,11 +88,9 @@ echo ""
 
 START_TIME=$(date +%s)
 
-huggingface-cli download "$HF_MODEL" \
+hf download "$HF_MODEL" \
     --revision "$HF_REVISION" \
-    --local-dir "$LOCAL_DIR" \
-    --resume-download \
-    --cache-dir "$HF_HOME"
+    --local-dir "$LOCAL_DIR"
 
 END_TIME=$(date +%s)
 DURATION=$((END_TIME - START_TIME))
@@ -130,7 +128,7 @@ Cache Dir:  $HF_HOME
 
 🗑️  To clear cache and re-download:
 
-  huggingface-cli delete-cache
+  rm -rf $HF_HOME/models--openai--privacy-filter
   bash download_model.sh
 
 ═══════════════════════════════════════════════════════════════
@@ -181,7 +179,10 @@ echo ""
 
 # Display cache statistics
 echo -e "${BLUE}💾 Cache Statistics:${NC}"
-huggingface-cli scan-cache | grep -E "models|revisions|Disk usage" || true
+hf cache-dir 2>/dev/null || echo "Cache dir: $HF_HOME"
+if command -v du &> /dev/null; then
+    du -sh "$HF_HOME" 2>/dev/null || true
+fi
 echo ""
 
 # Summary
