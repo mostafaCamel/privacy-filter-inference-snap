@@ -37,6 +37,7 @@ parts:
   # ONNX Runtime and inference server dependencies
   onnx-dependencies:
     plugin: python
+    source: .
     python-packages:
       - onnxruntime>=1.16.0
       - transformers>=4.30.0
@@ -48,14 +49,10 @@ parts:
       - aiofiles
       - python-multipart
       - pydantic-settings
-    python-venv-parameters:
-      - --system-site-packages
     stage-packages:
       - libssl3
       - ca-certificates
       - python3
-      - python3-distutils
-      - python3-lib2to3
     organize:
       "lib/python3.12/site-packages": usr/lib/python3.12/site-packages
 
@@ -64,8 +61,8 @@ parts:
     plugin: dump
     source: components
     organize:
-      "onnx-runtime": (component/onnx-runtime)
-      "privacy-filter-model": (component/privacy-filter-model)
+      "onnx-runtime": "component/onnx-runtime"
+      "privacy-filter-model": "component/privacy-filter-model"
 
   # Engines configuration
   engines:

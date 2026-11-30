@@ -11,7 +11,9 @@ stage/
 snapcraft.lock
 
 # Model files (too large to commit)
-components/privacy-filter-model/model/*.onnx
+components/privacy-filter-model/model/onnx
+components/privacy-filter-model/model/original
+components/privacy-filter-model/model/tokenizer.json
 components/privacy-filter-model/model/*.bin
 components/privacy-filter-model/model/*.pt
 components/privacy-filter-model/model/*.safetensors
