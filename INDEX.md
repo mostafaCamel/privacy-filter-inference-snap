@@ -59,9 +59,9 @@ Welcome to the Privacy Filter Inference Snap project! This document serves as a 
 ### ⚡ I want faster builds (save 40-50 minutes!)
 👉 **[MODEL_DOWNLOAD_CACHING.md](MODEL_DOWNLOAD_CACHING.md)** + **[download_model.sh](download_model.sh)**
 - Automatic caching of 2.8GB model download
-- First run: 40-50 minutes, subsequent: 2 seconds
-- CI/CD cache setup (GitHub Actions, GitLab CI)
+- First run: 40-50 minutes, subsequent: 2 seconds (via HuggingFace Hub cache)
 - Troubleshooting cache issues
+- Just run `bash download_model.sh` before building
 
 ### I want to understand the architecture
 👉 **[ARCHITECTURE.md](ARCHITECTURE.md)**
