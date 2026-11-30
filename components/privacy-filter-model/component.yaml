@@ -1,0 +1,5 @@
+environment:
+  # Path to the privacy filter model weights
+  - MODEL_PATH=$COMPONENT/model
+  # ONNX model file location
+  - ONNX_MODEL_FILE=$COMPONENT/model/model.onnx

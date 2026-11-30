@@ -1,0 +1,13 @@
+name: generic-cpu
+description: OpenAI Privacy Filter running on CPU with ONNX Runtime
+vendor: Canonical
+grade: stable
+devices:
+  anyof:
+    - type: cpu
+      architecture: amd64
+      memory: 2G
+      disk-space: 5G
+components:
+  - onnx-runtime
+  - privacy-filter-model

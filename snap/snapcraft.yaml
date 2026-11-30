@@ -1,0 +1,133 @@
+name: privacy-filter
+base: core26
+version: '1.0'
+summary: OpenAI Privacy Filter for PII detection and masking
+description: |
+  Privacy Filter is a bidirectional token-classification model for detecting
+  and masking personally identifiable information (PII) in text. It supports
+  high-throughput data sanitization workflows with a 128,000-token context
+  window and can run on-premises with fast inference.
+  
+  This snap provides an inference server with the Privacy Filter model using
+  ONNX runtime for efficient execution on CPUs and GPUs.
+
+grade: stable
+confinement: strict
+
+environment:
+  # Set path to snap components
+  SNAP_COMPONENTS: /snap/$SNAP_INSTANCE_NAME/components/$SNAP_REVISION
+  # To find shared libraries that are staged and moved to components
+  ARCH_TRIPLET: $CRAFT_ARCH_TRIPLET_BUILD_FOR
+
+parts:
+  cli:
+    source: https://github.com/canonical/inference-snaps-cli.git
+    source-tag: v1.0.0-beta.24
+    plugin: go
+    build-snaps:
+      - go/1.24/stable
+    stage-packages:
+      - pciutils
+      - nvidia-utils-580  # for Nvidia vRAM and Cuda Capability detection
+      - clinfo            # for Intel GPU vRAM detection
+    organize:
+      bin/cli: bin/modelctl
+
+  # ONNX Runtime and inference server dependencies
+  onnx-dependencies:
+    plugin: python
+    python-packages:
+      - onnxruntime>=1.16.0
+      - transformers>=4.30.0
+      - torch>=2.0
+      - numpy>=1.21.0
+      - pydantic>=2.0
+      - uvicorn
+      - fastapi
+      - aiofiles
+      - python-multipart
+      - pydantic-settings
+    python-venv-parameters:
+      - --system-site-packages
+    stage-packages:
+      - libssl3
+      - ca-certificates
+      - python3
+      - python3-distutils
+      - python3-lib2to3
+    organize:
+      "lib/python3.12/site-packages": usr/lib/python3.12/site-packages
+
+  # Component local files
+  component-local-files:
+    plugin: dump
+    source: components
+    organize:
+      "onnx-runtime": (component/onnx-runtime)
+      "privacy-filter-model": (component/privacy-filter-model)
+
+  # Engines configuration
+  engines:
+    source: engines
+    plugin: dump
+    organize:
+      "*": engines/
+
+  # Scripts for server orchestration
+  scripts:
+    source: scripts
+    plugin: dump
+    stage-packages:
+      - jq
+    organize:
+      "server.sh": bin/
+
+  # License files
+  privacy-filter-license:
+    source: https://raw.githubusercontent.com/openai/privacy-filter/main/LICENSE
+    source-type: file
+    plugin: dump
+    organize:
+      "LICENSE": LICENSE_PRIVACY_FILTER.txt
+
+apps:
+  privacy-filter:
+    command: bin/modelctl
+    plugs:
+      # For hardware detection
+      - hardware-observe
+      - opengl
+      # To access server over network socket
+      - network
+
+  server:
+    command: bin/server.sh
+    daemon: simple
+    plugs:
+      # Needed for server app
+      - network-bind
+      # For inference and when running some modelctl commands
+      - hardware-observe
+      - opengl
+      # For accessing model files
+      - home
+      - removable-media
+
+components:
+  privacy-filter-model:
+    type: standard
+    summary: OpenAI Privacy Filter ONNX Model
+    description: Pre-trained model for PII detection and masking in text
+
+  onnx-runtime:
+    type: standard
+    summary: ONNX Runtime inference engine
+    description: Optimized ONNX Runtime for CPU and GPU inference
+
+hooks:
+  install:
+    plugs:
+      # For hardware detection
+      - hardware-observe
+      - opengl

@@ -1,0 +1,55 @@
+#!/bin/bash -eux
+
+# Simple inference server wrapper for ONNX Runtime
+# This demonstrates running the model for token classification
+
+port="${1:-9090}"
+
+# Export model path and other environment variables
+export MODEL_PATH="$COMPONENT/model"
+export PYTHONPATH="$PYTHONPATH:$COMPONENT/usr/lib/python3.12/site-packages"
+
+# Start the ONNX Runtime based inference server
+# This runs Python to serve the Privacy Filter model via HTTP
+exec python3 << 'EOF'
+import os
+import json
+from pathlib import Path
+from fastapi import FastAPI
+from transformers import pipeline
+import uvicorn
+
+app = FastAPI(title="Privacy Filter Inference Server")
+
+# Load the model
+model_path = os.getenv("MODEL_PATH", "openai/privacy-filter")
+classifier = pipeline(
+    "token-classification",
+    model=model_path,
+    aggregation_strategy="simple"
+)
+
+@app.get("/v1/models")
+def list_models():
+    return {
+        "object": "list",
+        "data": [{"id": "openai/privacy-filter", "object": "model"}]
+    }
+
+@app.post("/v1/token-classification")
+def classify(request: dict):
+    text = request.get("text", "")
+    aggregation = request.get("aggregation_strategy", "simple")
+    
+    result = classifier(text, aggregation_strategy=aggregation)
+    return result
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "model": "openai/privacy-filter"}
+
+if __name__ == "__main__":
+    port = int(os.getenv("PORT", 9090))
+    uvicorn.run(app, host="0.0.0.0", port=port)
+EOF
+

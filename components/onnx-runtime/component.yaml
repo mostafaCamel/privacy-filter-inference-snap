@@ -1,0 +1,9 @@
+environment:
+  # Default OpenAI API base path for the inference server
+  - OPENAI_BASE_PATH=/v1
+  # Add ONNX Runtime binaries and libraries
+  - PATH=$PATH:$COMPONENT/usr/local/bin
+  - LD_LIBRARY_PATH=$LD_LIBRARY_PATH:$COMPONENT/usr/local/lib
+  - LD_LIBRARY_PATH=$LD_LIBRARY_PATH:$COMPONENT/usr/lib/$ARCH_TRIPLET
+  # Python path for imported packages
+  - PYTHONPATH=$PYTHONPATH:$COMPONENT/lib/python3.12/site-packages

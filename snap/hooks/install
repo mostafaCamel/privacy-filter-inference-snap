@@ -1,0 +1,24 @@
+#!/bin/bash -eu
+
+# Set default configuration
+modelctl set --package http.port="9090"
+# Default to CPU engine for compatibility
+modelctl set --package engine="generic-cpu"
+
+# Auto select an engine based on hardware if requested
+# Check for explicit environment variable to skip auto-selection
+if [ "${SKIP_AUTO_ENGINE_SELECTION:-0}" = "0" ]; then
+  if snapctl is-connected hardware-observe; then
+    modelctl use-engine --auto --assume-yes || true
+  elif lscpu -V &> /dev/null; then
+    echo "Able to access hardware info without hardware-observe interface connection: assuming dev mode installation."
+    modelctl use-engine --auto --assume-yes || true
+  else
+    echo "hardware-observe interface not auto connected. Using default CPU engine."
+    modelctl use-engine generic-cpu || true
+  fi
+else
+  echo "Auto engine selection disabled. Using default CPU engine."
+  modelctl use-engine generic-cpu || true
+fi
+

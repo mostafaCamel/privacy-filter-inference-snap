@@ -1,0 +1,58 @@
+# Build artifacts
+*.snap
+*.comp
+build/
+parts/
+prime/
+stage/
+
+# Snapcraft
+.snapcraft/
+snapcraft.lock
+
+# Model files (too large to commit)
+components/privacy-filter-model/model/*.onnx
+components/privacy-filter-model/model/*.bin
+components/privacy-filter-model/model/*.pt
+components/privacy-filter-model/model/*.safetensors
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+ENV/
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Temporary
+*.tmp
+*.bak
