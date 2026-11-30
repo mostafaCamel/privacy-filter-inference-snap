@@ -19,6 +19,9 @@ LOCAL_DIR="${LOCAL_DIR:=components/privacy-filter-model/model}"
 HF_HOME="${HF_HOME:=$HOME/.cache/huggingface}"
 HF_HUB_DOWNLOAD_TIMEOUT="${HF_HUB_DOWNLOAD_TIMEOUT:=600}"
 
+# Ensure ~/.local/bin is in PATH (where hf CLI is installed)
+export PATH="$HOME/.local/bin:$PATH"
+
 # Color codes for output
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -39,6 +42,9 @@ if ! command -v hf &> /dev/null; then
     # Install using official installer script
     echo -e "${BLUE}📥 Installing HuggingFace CLI...${NC}"
     curl -LsSf https://hf.co/cli/install.sh | bash
+    
+    # Add to PATH for this session after installation
+    export PATH="$HOME/.local/bin:$PATH"
     
     if ! command -v hf &> /dev/null; then
         echo -e "${RED}❌ Installation failed. Please ensure hf is installed.${NC}"
@@ -68,7 +74,7 @@ mkdir -p "$LOCAL_DIR"
 
 # Check cache status before download
 echo -e "${BLUE}📂 Checking HuggingFace Hub cache...${NC}"
-if hf cache-dir 2>/dev/null | grep -q "$HF_HOME" || [ -d "$HF_HOME/models--openai--privacy-filter" ]; then
+if [ -d "$HF_HOME/hub/models--openai--privacy-filter" ]; then
     echo -e "${GREEN}✅ Cache found for Privacy Filter model${NC}"
     CACHE_EXISTS=true
 else
@@ -128,7 +134,7 @@ Cache Dir:  $HF_HOME
 
 🗑️  To clear cache and re-download:
 
-  rm -rf $HF_HOME/models--openai--privacy-filter
+  rm -rf $HF_HOME/hub/models--openai--privacy-filter
   bash download_model.sh
 
 ═══════════════════════════════════════════════════════════════
@@ -179,9 +185,10 @@ echo ""
 
 # Display cache statistics
 echo -e "${BLUE}💾 Cache Statistics:${NC}"
-hf cache-dir 2>/dev/null || echo "Cache dir: $HF_HOME"
+echo "Cache dir: $HF_HOME"
 if command -v du &> /dev/null; then
-    du -sh "$HF_HOME" 2>/dev/null || true
+    echo -n "Cache size: "
+    du -sh "$HF_HOME/hub" 2>/dev/null || echo "(no cache yet)"
 fi
 echo ""
 
