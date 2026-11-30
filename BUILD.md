@@ -27,6 +27,69 @@ sudo apt install snapcraft tree curl jq
 
 The Privacy Filter model files from HuggingFace need to be downloaded before building.
 
+### Quick Start (Recommended)
+
+**Use the provided download script with automatic caching:**
+
+```bash
+bash download_model.sh
+```
+
+This script:
+- ✅ Downloads model from HuggingFace Hub
+- ✅ Automatically uses cache (~2 seconds on subsequent runs!)
+- ✅ Creates version information file
+- ✅ Shows download statistics
+
+**Result:** First run takes 40-50 minutes, subsequent runs use cache (100x faster!)
+
+### Understanding HuggingFace Versioning & Caching
+
+**⭐ IMPORTANT: Model caching can save 40-50 minutes per build!**
+
+For complete caching documentation including CI/CD setup, see [MODEL_DOWNLOAD_CACHING.md](MODEL_DOWNLOAD_CACHING.md).
+
+**Quick facts about caching:**
+- Cache location: `~/.cache/huggingface/hub/`
+- First run: Downloads model (40-50 min)
+- Subsequent runs: Uses cache (2 seconds)
+- Cache automatically managed by HuggingFace Hub CLI
+
+**Download options:**
+
+Option A (Recommended): Use download script with cache
+
+```bash
+# Install HuggingFace CLI
+pip install huggingface-hub
+
+# Run download script (uses cache automatically)
+bash download_model.sh
+
+# Cache enabled - future builds much faster!
+snapcraft --destructive-mode
+```
+
+Option B: Manual download with explicit cache
+
+```bash
+# Install HuggingFace CLI
+pip install huggingface-hub
+
+# Navigate to the project directory
+cd privacy-filter-inference-snap
+
+# Create model directory
+mkdir -p components/privacy-filter-model/model
+
+# Download model files from HuggingFace (cache enabled by default)
+huggingface-cli download openai/privacy-filter \
+  --local-dir components/privacy-filter-model/model/
+
+# Verify files were downloaded
+ls -lah components/privacy-filter-model/model/
+```
+
 ### Understanding HuggingFace Versioning
 
 The model is downloaded from: https://huggingface.co/openai/privacy-filter
@@ -50,24 +113,20 @@ The build creates `components/privacy-filter-model/model/VERSION_INFO.txt` conta
 - File checksums
 - Model specifications
 
-For detailed versioning information, see [HUGGINGFACE_VERSIONING.md](HUGGINGFACE_VERSIONING.md).
+For detailed versioning and advanced caching strategies, see [HUGGINGFACE_VERSIONING.md](HUGGINGFACE_VERSIONING.md).
 
-### Download Steps
-# Install huggingface_hub if not already installed
-pip install huggingface-hub
+### Download with Specific Revision
 
-# Navigate to the project directory
-cd privacy-filter-inference-snap
+For reproducible builds, download a specific revision:
 
-# Create model directory
-mkdir -p components/privacy-filter-model/model
+```bash
+# Download specific commit hash
+HF_REVISION=7ffa9a0 bash download_model.sh
 
-# Download model files from HuggingFace
+# Or manually
 huggingface-cli download openai/privacy-filter \
+  --revision 7ffa9a0 \
   --local-dir components/privacy-filter-model/model/
-
-# Verify files were downloaded
-ls -lah components/privacy-filter-model/model/
 ```
 
 **Expected files** (approximately 2.8GB):

@@ -56,6 +56,13 @@ Welcome to the Privacy Filter Inference Snap project! This document serves as a 
 - Testing procedures
 - Troubleshooting
 
+### ⚡ I want faster builds (save 40-50 minutes!)
+👉 **[MODEL_DOWNLOAD_CACHING.md](MODEL_DOWNLOAD_CACHING.md)** + **[download_model.sh](download_model.sh)**
+- Automatic caching of 2.8GB model download
+- First run: 40-50 minutes, subsequent: 2 seconds
+- CI/CD cache setup (GitHub Actions, GitLab CI)
+- Troubleshooting cache issues
+
 ### I want to understand the architecture
 👉 **[ARCHITECTURE.md](ARCHITECTURE.md)**
 - System design
@@ -268,16 +275,17 @@ Welcome to the Privacy Filter Inference Snap project! This document serves as a 
 | QUICKSTART.md | 150 | 5 | Quick start, examples, troubleshooting |
 | README.md | 480 | 13 | Full user guide, API, entity types, troubleshooting |
 | PROJECT_SUMMARY.md | 350 | 15 | Overview, roadmap, next steps |
-| BUILD.md | 525 | 13 | Build, engine selection, troubleshooting, extensions |
+| BUILD.md | 625 | 15 | Build, engine selection, model caching, troubleshooting |
 | HARNESS_INTEGRATION.md | 14,225 | 20 | Harness patterns, OpenCode, OMP, Python clients |
 | HUGGINGFACE_VERSIONING.md | 10,593 | 18 | Versioning, reproducibility, CI/CD, checksums |
 | NETWORK_ENTITY_EXTENSION.md | 17,222 | 22 | Network entity detection, fine-tuning, config |
 | DEANONYMIZATION_AND_REMAPPING.md | 10,170 | 15 | ⚠️ CRITICAL: Masking vs de-anonymization, mapping |
 | KUBERNETES_OPENSTACK_DEPLOYMENT.md | 12,180 | 20 | K8s YAML, OpenStack Heat, HA, monitoring |
+| MODEL_DOWNLOAD_CACHING.md | 13,850 | 25 | ⚡ Caching strategies, CI/CD setup, 40-50x speedup |
 | DEVELOP.md | 300 | 12 | Setup, development, testing, debugging |
 | ARCHITECTURE.md | 350 | 15 | Design, data flow, extensibility |
 | VALIDATION_CHECKLIST.md | 200 | 10 | Verification, status, next steps |
-| **Total** | **76,935+** | **158** | **Comprehensive production-ready documentation** |
+| **Total** | **90,785+** | **183** | **Comprehensive production-ready documentation + download_model.sh** |
 
 ## ✨ Key Features
 
