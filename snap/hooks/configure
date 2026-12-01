@@ -4,7 +4,7 @@
 # Called when users run: snap set privacy-filter <option>=<value>
 
 # Log changes for debugging
-if snapctl services privacy-filter.server | grep -q "active"; then
+if snapctl services privacy-filter.server | grep -qw "active"; then
   # Service is running - options will take effect after restart
   echo "Privacy Filter snap options updated. Restart the service for changes to take effect:"
   echo "  snap restart privacy-filter.server"

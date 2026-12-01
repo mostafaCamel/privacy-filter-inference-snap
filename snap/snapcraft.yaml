@@ -138,8 +138,3 @@ hooks:
       # For hardware detection
       - hardware-observe
       - opengl
-  
-  configure:
-    plugs:
-      # For checking snap service status
-      - snapctl

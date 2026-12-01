@@ -410,8 +410,6 @@ npm start
 
 ### 5.2 Option B: Per-Request Credentials (Override snap config)
 
-### 5.2 Option B: Per-Request Credentials (Override snap config)
-
 **Use this if you need to switch LLMs dynamically without reconfiguring snap:**
 
 ```bash
@@ -1039,6 +1037,75 @@ module.exports = router;
 ```
 
 **Logs** are automatically saved to `opencode/logs/privacy-filter-YYYY-MM-DD.log`
+
+---
+
+## Part 9: Uninstall and Purge
+
+### 9.1 Stop the service
+
+Inside the VM:
+
+```bash
+sudo snap stop privacy-filter.server
+```
+
+### 9.2 Uninstall (keep a snapshot)
+
+```bash
+sudo snap remove privacy-filter
+```
+
+This removes the snap, its components (`privacy-filter-model`, `onnx-runtime`), and its data directories. By default, snapd saves an automatic **snapshot** of the snap's configuration and data (including snap options such as `llm-api-key`), so you can restore it later:
+
+```bash
+# List saved snapshots
+sudo snap saved
+
+# Restore a snapshot after reinstalling (replace <set-id> with the ID from `snap saved`)
+sudo snap restore <set-id>
+```
+
+### 9.3 Purge (remove everything, no snapshot)
+
+Use this to make sure no configuration or credentials are left behind:
+
+```bash
+sudo snap remove --purge privacy-filter
+```
+
+`--purge` skips the automatic snapshot, so the stored LLM API key and all other snap options are deleted.
+
+If you already removed the snap without `--purge`, delete the leftover snapshot:
+
+```bash
+sudo snap saved --abs-time | grep privacy-filter
+sudo snap forget <set-id>
+```
+
+### 9.4 Verify removal
+
+```bash
+snap list | grep privacy-filter          # no output expected
+sudo snap saved | grep privacy-filter    # no output expected after purge/forget
+ls /var/snap/privacy-filter 2>/dev/null  # no output expected
+```
+
+### 9.5 (Optional) Clean up the host
+
+On the **host machine**, remove the copied snap file from the VM, or delete the whole VM:
+
+```bash
+# Remove only the transferred snap file
+lxc exec privacy-filter-vm -- rm -f /root/privacy-filter_1.0_amd64.snap
+
+# Remove the port forward added in Part 7.2 (if any)
+lxc config device remove privacy-filter-vm filter-forward
+
+# Or delete the entire VM (irreversible)
+lxc stop privacy-filter-vm
+lxc delete privacy-filter-vm
+```
 
 ---
 
