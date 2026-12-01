@@ -22,6 +22,23 @@ import uvicorn
 
 app = FastAPI(title="Privacy Filter Inference Server")
 
+# Configuration: Read from environment variables or defaults
+# These can be set via snap options: snap set privacy-filter detect-networks=true
+config = {
+    # Network entity detection settings
+    "detect_networks": os.getenv("PRIVACY_FILTER_DETECT_NETWORKS", "false").lower() == "true",
+    "ipv4_enabled": os.getenv("PRIVACY_FILTER_IPV4_ENABLED", "false").lower() == "true",
+    "ipv6_enabled": os.getenv("PRIVACY_FILTER_IPV6_ENABLED", "false").lower() == "true",
+    "cidr_enabled": os.getenv("PRIVACY_FILTER_CIDR_ENABLED", "false").lower() == "true",
+    "hostname_enabled": os.getenv("PRIVACY_FILTER_HOSTNAME_ENABLED", "false").lower() == "true",
+    "mac_address_enabled": os.getenv("PRIVACY_FILTER_MAC_ADDRESS_ENABLED", "false").lower() == "true",
+    
+    # Optional: LLM configuration (can also be passed per-request)
+    "llm_endpoint": os.getenv("PRIVACY_FILTER_LLM_ENDPOINT", ""),
+    "llm_api_key": os.getenv("PRIVACY_FILTER_LLM_API_KEY", ""),
+    "llm_model": os.getenv("PRIVACY_FILTER_LLM_MODEL", "claude-3-sonnet-20240229"),
+}
+
 # Load the model
 model_path = os.getenv("MODEL_PATH", "openai/privacy-filter")
 classifier = pipeline(
@@ -260,6 +277,41 @@ def delete_mapping(request_id: str):
     }
 
 
+@app.get("/v1/config")
+def get_config():
+    """
+    Get current Privacy Filter configuration
+    
+    Shows active configuration from environment variables or snap options.
+    Can be set via:
+    - Environment variables: PRIVACY_FILTER_DETECT_NETWORKS=true, etc.
+    - Snap options: snap set privacy-filter detect-networks=true, etc.
+    """
+    return {
+        "network_detection": {
+            "enabled": config["detect_networks"],
+            "ipv4_enabled": config["ipv4_enabled"],
+            "ipv6_enabled": config["ipv6_enabled"],
+            "cidr_enabled": config["cidr_enabled"],
+            "hostname_enabled": config["hostname_enabled"],
+            "mac_address_enabled": config["mac_address_enabled"],
+        },
+        "llm_configuration": {
+            "configured": bool(config["llm_endpoint"]),
+            "endpoint": config["llm_endpoint"][:20] + "..." if config["llm_endpoint"] else None,
+            "model": config["llm_model"],
+            "note": "Full API key not shown for security. Set via PRIVACY_FILTER_LLM_API_KEY env var or snap option."
+        },
+        "environment_variables": {
+            "MODEL_PATH": os.getenv("MODEL_PATH", "not set"),
+            "PORT": os.getenv("PORT", "not set"),
+            "PRIVACY_FILTER_DETECT_NETWORKS": os.getenv("PRIVACY_FILTER_DETECT_NETWORKS", "not set"),
+            "PRIVACY_FILTER_LLM_ENDPOINT": "***" if os.getenv("PRIVACY_FILTER_LLM_ENDPOINT") else "not set",
+            "PRIVACY_FILTER_LLM_API_KEY": "***" if os.getenv("PRIVACY_FILTER_LLM_API_KEY") else "not set",
+        }
+    }
+
+
 @app.get("/v1/mappings")
 def list_mappings():
     """
@@ -324,8 +376,33 @@ def query_with_llm(request: dict):
     
     if not text and not messages:
         raise HTTPException(status_code=400, detail="Either 'text' or 'messages' field is required")
-    if not llm_config or not llm_config.get("api_endpoint"):
-        raise HTTPException(status_code=400, detail="llm_config with api_endpoint is required")
+    
+    # Merge request llm_config with snap-configured defaults
+    # Request config takes precedence over snap config
+    effective_llm_config = {}
+    
+    # First, use snap-configured values as defaults
+    if config.get("llm_endpoint"):
+        effective_llm_config["api_endpoint"] = config["llm_endpoint"]
+    if config.get("llm_api_key"):
+        effective_llm_config["api_key"] = config["llm_api_key"]
+    if config.get("llm_model"):
+        effective_llm_config["model"] = config["llm_model"]
+    
+    # Then, override with request-provided values
+    effective_llm_config.update(llm_config)
+    
+    # Validate that we have required fields
+    if not effective_llm_config.get("api_endpoint"):
+        raise HTTPException(
+            status_code=400, 
+            detail="llm_config.api_endpoint is required (either in request or via PRIVACY_FILTER_LLM_ENDPOINT env var)"
+        )
+    if not effective_llm_config.get("api_key"):
+        raise HTTPException(
+            status_code=400,
+            detail="llm_config.api_key is required (either in request or via PRIVACY_FILTER_LLM_API_KEY env var)"
+        )
     
     # Normalize to multi-turn format
     if text:
@@ -402,9 +479,9 @@ def query_with_llm(request: dict):
     # Step 3: Call LLM with full masked conversation history
     llm_response = None
     try:
-        api_endpoint = llm_config.get("api_endpoint")
-        api_key = llm_config.get("api_key")
-        model = llm_config.get("model", "claude-3-sonnet-20240229")
+        api_endpoint = effective_llm_config.get("api_endpoint")
+        api_key = effective_llm_config.get("api_key")
+        model = effective_llm_config.get("model", "claude-3-sonnet-20240229")
         
         # Determine LLM provider and format accordingly
         if "anthropic.com" in api_endpoint:
