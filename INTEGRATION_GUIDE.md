@@ -29,13 +29,16 @@ User gets answer
 | Need | Effort | Code Required | Path |
 |------|--------|----------------|------|
 | **End user**: Just want Privacy Filter to work | 15 mins | ❌ None | Part 1-4 + Part 6.1 |
-| **OpenCode user**: Native snap integration | 20 mins | ❌ None—just config | Part 1-4 + Part 5 (Native) |
-| **Developer**: Custom OpenCode with logging | 1 hour | ✅ Optional JS | Part 1-7 (Custom) |
-| **Ops**: Need audit logs for compliance | +15 mins | ✅ Optional JS | Add Part 7 |
+| **OpenCode user (Option A)**: Environment vars only | 5 mins | ❌ None | Part 1-4 + Section 5.1 |
+| **OpenCode user (Option B)**: Reverse proxy | 10 mins | ❌ None | Part 1-4 + Section 5.2 |
+| **OpenCode user (Option D)**: Custom integration | 30 mins | ✅ 10 lines JS | Part 1-4 + Section 5.5 |
+| **Ops**: Need audit logs for compliance | +15 mins | ⚠️ Optional logging | Add Part 8 |
 
-**Bottom line**: 
-- **End users & OpenCode**: Install snap, call REST API. No code required.
-- **Developers**: Optional JS middleware for custom logging/error handling.
+**TL;DR**: 
+- **Option A** (env vars): Zero code if OpenCode supports custom endpoints
+- **Option B** (proxy): Zero code if you have nginx/haproxy
+- **Option D** (JS - Recommended): Full control with 10 lines of code
+- **OpenAPI schema available**: `GET http://localhost:9090/openapi.json`
 
 ---
 
@@ -196,24 +199,33 @@ curl -X POST http://localhost:9090/v1/anonymize \
 ### 4.3 Test de-anonymization endpoint
 
 ```bash
-# De-mask the response
+# Step 1: Save the request_id from the previous response
+REQUEST_ID="550e8400-e29b-41d4-a716-446655440000"
+
+# Or extract it from the mask response:
+MASK_RESPONSE=$(curl -s -X POST http://localhost:9090/v1/anonymize \
+  -H "Content-Type: application/json" \
+  -d '{"text": "Database on 192.168.1.50", "aggregation_strategy": "simple"}')
+
+REQUEST_ID=$(echo "$MASK_RESPONSE" | jq -r '.request_id')
+echo "Request ID: $REQUEST_ID"
+
+# Step 2: De-mask the response using that request_id
 curl -X POST http://localhost:9090/v1/deanonymize \
   -H "Content-Type: application/json" \
-  -d '{
-    "text": "To fix the issue on [IP_0], SSH into [HOSTNAME_0] and check /var/log. The subnet [CIDR_0] needs to allow port 3306 to [IP_1]",
-    "request_id": "550e8400-e29b-41d4-a716-446655440000"
-  }' | jq .
+  -d "{
+    \"text\": \"To fix the issue on [IP_0], SSH into [HOSTNAME_0] and check /var/log\",
+    \"request_id\": \"$REQUEST_ID\"
+  }" | jq .
 ```
 
 **Expected Response:**
 
 ```json
 {
-  "text": "To fix the issue on 192.168.1.50, SSH into db.prod.internal and check /var/log. The subnet 10.0.0.0/8 needs to allow port 3306 to 10.0.0.5",
+  "text": "To fix the issue on 192.168.1.50, SSH into db.prod.internal and check /var/log",
   "mapping": {
     "[IP_0]": "192.168.1.50",
-    "[IP_1]": "10.0.0.5",
-    "[CIDR_0]": "10.0.0.0/8",
     "[HOSTNAME_0]": "db.prod.internal"
   },
   "request_id": "550e8400-e29b-41d4-a716-446655440000"
@@ -222,185 +234,424 @@ curl -X POST http://localhost:9090/v1/deanonymize \
 
 ---
 
-## Part 5: Using Privacy Filter (For End Users & OpenCode)
+## Part 5: Using Privacy Filter (For OpenCode Users)
 
-The Privacy Filter snap exposes simple HTTP endpoints. **No code required—just call them from any tool.**
+⚠️ **CRITICAL ARCHITECTURAL POINT:**
 
-### 5.1 Basic Usage: Mask → Send to LLM → De-mask
-
-This works with **any harness** (OpenCode, CLI tools, Python scripts, etc.):
-
-```bash
-# Step 1: Mask the user question
-USER_QUESTION="My server 192.168.1.50 (prod-db.company.net) is experiencing issues. Email alerts@company.net if critical."
-
-MASK_RESPONSE=$(curl -s -X POST http://localhost:9090/v1/anonymize \
-  -H "Content-Type: application/json" \
-  -d "{\"text\": \"$USER_QUESTION\", \"aggregation_strategy\": \"simple\"}")
-
-MASKED_TEXT=$(echo "$MASK_RESPONSE" | jq -r '.masked_text')
-REQUEST_ID=$(echo "$MASK_RESPONSE" | jq -r '.request_id')
-
-echo "Masked: $MASKED_TEXT"
-
-# Step 2: Send anonymized question to LLM
-# (Your existing LLM integration - Privacy Filter is transparent to it)
-LLM_RESPONSE="Check logs on [IP_0] and notify [EMAIL_0]. The network [HOSTNAME_0] needs investigation."
-
-# Step 3: De-mask LLM response
-FINAL_RESPONSE=$(curl -s -X POST http://localhost:9090/v1/deanonymize \
-  -H "Content-Type: application/json" \
-  -d "{\"text\": \"$LLM_RESPONSE\", \"request_id\": \"$REQUEST_ID\"}")
-
-echo "Final Response: $(echo "$FINAL_RESPONSE" | jq -r '.text')"
-```
-
-### 5.2 Native OpenCode Integration (No Code Required!)
-
-**OpenCode users: You don't need to write any JavaScript.** Use the Privacy Filter snap's native `/v1/query` endpoint that orchestrates everything—including **full conversation history**.
-
-#### Single-turn query:
-
-```bash
-# Single turn: just send the current question
-curl -X POST http://localhost:9090/v1/query \
-  -H "Content-Type: application/json" \
-  -d '{
-    "text": "My server 192.168.1.50 (prod-db.company.net) is experiencing issues.",
-    "llm_config": {
-      "api_endpoint": "https://api.anthropic.com/v1/messages",
-      "api_key": "sk-ant-your-actual-key-here",
-      "model": "claude-3-sonnet-20240229"
-    }
-  }' | jq .
-```
-
-#### Multi-turn conversation with full history:
-
-```bash
-# Multi-turn: send entire conversation history with context
-# Privacy Filter masks ALL user messages, sends full history to LLM
-curl -X POST http://localhost:9090/v1/query \
-  -H "Content-Type: application/json" \
-  -d '{
-    "messages": [
-      {
-        "role": "user",
-        "content": "Setup a database server on 192.168.1.50 in the prod-db.company.net domain"
-      },
-      {
-        "role": "assistant",
-        "content": "I can help you setup on [IP_0] in [HOSTNAME_0]. What database engine?"
-      },
-      {
-        "role": "user",
-        "content": "PostgreSQL. Also configure 10.0.0.5 and 10.0.0.6 as replicas on the 10.0.0.0/8 network"
-      }
-    ],
-    "llm_config": {
-      "api_endpoint": "https://api.anthropic.com/v1/messages",
-      "api_key": "sk-ant-your-actual-key-here",
-      "model": "claude-3-sonnet-20240229"
-    }
-  }' | jq .
-```
-
-**Key feature**: Unified masking across the entire conversation:
-- `192.168.1.50` → always `[IP_0]`
-- `10.0.0.5` → always `[IP_1]`
-- `10.0.0.6` → always `[IP_2]`
-- `10.0.0.0/8` → always `[CIDR_0]`
-
-LLM sees the **full context** with **consistent anonymization** throughout the conversation.
-
-**Expected Response (single-turn):**
+Privacy Filter's `/v1/query` endpoint requires LLM credentials in the request body:
 
 ```json
 {
-  "original_text": "My server 192.168.1.50 (prod-db.company.net) is experiencing issues.",
-  "masked_text": "My server [IP_0] ([HOSTNAME_0]) is experiencing issues.",
-  "llm_response": "To fix [IP_0], check the logs on [HOSTNAME_0]. Try restarting the service.",
-  "deanonymized_response": "To fix 192.168.1.50, check the logs on prod-db.company.net. Try restarting the service.",
-  "request_id": "550e8400-e29b-41d4-a716-446655440000",
-  "entities": [
-    {"entity": "IP", "word": "192.168.1.50", "start": 10, "end": 24, "score": 0.95},
-    {"entity": "HOSTNAME", "word": "prod-db.company.net", "start": 26, "end": 45, "score": 0.92}
-  ]
-}
-```
-
-**Expected Response (multi-turn):**
-
-```json
-{
-  "original_messages": [
-    {"role": "user", "content": "Setup database on 192.168.1.50 in prod-db.company.net"},
-    {"role": "assistant", "content": "I'll help setup on [IP_0] in [HOSTNAME_0]"},
-    {"role": "user", "content": "Also configure 10.0.0.5 and 10.0.0.6 replicas on 10.0.0.0/8"}
-  ],
-  "masked_messages": [
-    {"role": "user", "content": "Setup database on [IP_0] in [HOSTNAME_0]"},
-    {"role": "assistant", "content": "I'll help setup on [IP_0] in [HOSTNAME_0]"},
-    {"role": "user", "content": "Also configure [IP_1] and [IP_2] replicas on [CIDR_0]"}
-  ],
-  "llm_response": "Configure [IP_0] as primary and [IP_1], [IP_2] as replicas on [CIDR_0] using streaming replication.",
-  "deanonymized_response": "Configure 192.168.1.50 as primary and 10.0.0.5, 10.0.0.6 as replicas on 10.0.0.0/8 using streaming replication.",
-  "request_id": "550e8400-e29b-41d4-a716-446655440000",
-  "entities": [...],
-  "shared_mapping": {
-    "[IP_0]": "192.168.1.50",
-    "[IP_1]": "10.0.0.5",
-    "[IP_2]": "10.0.0.6",
-    "[CIDR_0]": "10.0.0.0/8",
-    "[HOSTNAME_0]": "prod-db.company.net"
+  "text": "user question",
+  "llm_config": {
+    "api_endpoint": "https://api.anthropic.com/v1/messages",
+    "api_key": "sk-ant-...",
+    "model": "claude-3-sonnet-20240229"
   }
 }
 ```
 
-**That's it.** One endpoint call. The Privacy Filter snap handles:
-1. ✅ Masks all user messages in conversation history
-2. ✅ Uses **unified mapping** across conversation (same IP always gets same mask)
-3. ✅ Sends **full conversation history** to LLM
-4. ✅ De-masks LLM response with original values
-5. ✅ Returns everything
+**The llm_config must come from SOMEWHERE:**
+- ✅ **Option D (JS):** OpenCode backend constructs it explicitly
+- ✅ **Option A/B:** Privacy Filter pre-configured (Part 3) OR OpenCode passes it through
+- ⚠️ **Option C (OpenAPI Gen):** Auto-generated client must handle llm_config
 
-**Integration with OpenCode** (pseudocode):
+**You CANNOT just point OpenCode to Privacy Filter without handling llm_config.**
 
-```javascript
-// OpenCode's existing LLM integration, simplified
-async function askWithPrivacyFilter(userQuestion) {
-  const response = await fetch('http://localhost:9090/v1/query', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      text: userQuestion,
-      llm_config: {
-        api_endpoint: process.env.LLM_ENDPOINT,
-        api_key: process.env.LLM_API_KEY,
-        model: 'claude-3-sonnet-20240229'
-      }
-    })
-  });
+---
 
-  const result = await response.json();
-  return result.deanonymized_response; // User gets answer with real IPs/hostnames
-}
+### 5.1 Option A: Environment Variables Only (Zero Code)
+
+⚠️ **IMPORTANT PREREQUISITE:** Privacy Filter MUST be pre-configured with LLM credentials (from Part 3)
+
+**This option works only if:**
+1. Privacy Filter snap is configured with LLM credentials (Part 3), AND
+2. OpenCode supports custom LLM endpoints AND passes request body unchanged
+
+**If you completed Part 3, Privacy Filter already has:**
+```bash
+snap set privacy-filter llm-endpoint="https://api.anthropic.com/v1/messages"
+snap set privacy-filter llm-api-key="sk-ant-your-key"
 ```
 
-**Setup in OpenCode** (also no code—just environment variables):
+**Setup:**
 
 ```bash
-# Inside the VM with Privacy Filter snap running
-export PRIVACY_FILTER_URL="http://localhost:9090"
-export LLM_ENDPOINT="https://api.anthropic.com/v1/messages"
-export LLM_API_KEY="sk-ant-your-key-here"
-export LLM_MODEL="claude-3-sonnet-20240229"
+# In VM with Privacy Filter running (already configured from Part 3)
+export LLM_ENDPOINT="http://localhost:9090/v1/query"
 
-# Start OpenCode
+cd opencode
 npm start
 ```
 
-Then OpenCode just references these env vars. Done.
+**How it works:**
+1. OpenCode sends request to Privacy Filter's `/v1/query` endpoint
+2. Privacy Filter uses its pre-configured LLM credentials from snap settings
+3. Privacy Filter anonymizes → calls LLM → de-anonymizes
+4. Response returned with real data restored
+
+**Pros:**
+- ✅ Zero code changes in OpenCode
+- ✅ Simplest setup (if prerequisites met)
+
+**Cons:**
+- ❌ Requires Privacy Filter to be pre-configured (Part 3)
+- ❌ Requires OpenCode to support custom endpoints
+- ❌ Limited flexibility (can't switch LLM without reconfiguring snap)
+- ❌ Limited error handling
+
+**Reality Check:**
+Only use this if **BOTH** conditions are true:
+1. ✅ Privacy Filter is pre-configured with LLM credentials (Part 3)
+2. ✅ OpenCode sends requests to custom LLM endpoints unchanged
+
+If either is false, use **Option B, C, or D instead.**
+
+---
+
+### 5.2 Option B: Reverse Proxy (Zero Code)
+
+**Use a reverse proxy to route OpenCode's LLM requests to Privacy Filter:**
+
+```bash
+# Example: nginx reverse proxy
+server {
+    listen 9090;
+    
+    # Route OpenCode's LLM calls to Privacy Filter
+    location /v1/query {
+        proxy_pass http://privacy-filter-snap:9090/v1/query;
+        proxy_set_header Content-Type application/json;
+    }
+}
+```
+
+**Then set:**
+```bash
+export LLM_ENDPOINT="http://localhost:9090/v1/query"
+```
+
+**Pros:**
+- ✅ Zero code
+- ✅ Works with any OpenCode setup
+- ✅ Can add logging at proxy level
+
+**Cons:**
+- ❌ Requires nginx/haproxy setup
+- ❌ Less control over request flow
+
+---
+
+### 5.3 Option C: OpenAPI Client Generation (Auto-generated Code)
+
+Privacy Filter is built with **FastAPI**, which automatically exposes an OpenAPI schema.
+
+#### 5.3.1 View API documentation interactively
+
+Inside the VM:
+
+```bash
+# Interactive API documentation (Swagger UI)
+# Open in browser: http://localhost:9090/docs
+
+# Or alternative documentation (ReDoc)
+# Open in browser: http://localhost:9090/redoc
+
+# Or view the raw OpenAPI schema
+curl http://localhost:9090/openapi.json | jq .
+```
+
+**Available Endpoints:**
+```
+POST /v1/anonymize       - Mask PII in text
+POST /v1/deanonymize    - Restore PII using request_id
+POST /v1/query          - Full pipeline (mask → LLM → de-mask)
+```
+
+#### 5.3.2 Download OpenAPI Schema for Tooling
+
+```bash
+# Save schema for code generation
+curl http://localhost:9090/openapi.json > privacy-filter-openapi.json
+
+# Use with OpenAPI generators (Python, TypeScript, Go, Java, etc.)
+openapi-generator-cli generate \
+  -i privacy-filter-openapi.json \
+  -g typescript-fetch \
+  -o ./generated-client
+```
+
+**Use this schema to:**
+- ✅ Understand request/response schemas
+- ✅ Generate type-safe client code
+- ✅ Integrate with low-code platforms (Postman, Insomnia)
+- ✅ Auto-generate documentation
+
+**Pros:**
+- ✅ Strongly typed, IDE autocomplete
+- ✅ Generated from official schema
+- ✅ Less manual code
+- ✅ Multi-language support
+
+**Cons:**
+- ❌ Requires OpenAPI generator setup
+- ❌ Code generation step needed after schema changes
+
+---
+
+## 🎯 Recommendation: Use Option D (JavaScript) for Production
+
+**Why Option D is Most Reliable:**
+
+1. ✅ **Explicit Control** - You construct llm_config in backend code
+2. ✅ **Works in ALL cases** - No dependency on OpenCode features or snap pre-config
+3. ✅ **Error Handling** - Can catch and log failures
+4. ✅ **Easy to Debug** - Backend code is visible and testable
+5. ✅ **Future Proof** - If Privacy Filter API changes, easy to update
+
+**Why Options A/B/C Have Limitations:**
+
+- **Option A** - Requires both Privacy Filter pre-config AND OpenCode support
+- **Option B** - Proxy doesn't solve the llm_config problem, still needs backup plan
+- **Option C** - OpenAPI generation is nice but still needs to handle llm_config
+
+**Simple Truth:**
+> You need 10 lines of JavaScript to reliably pass LLM credentials to Privacy Filter.
+> There's no way around it without very specific infrastructure assumptions.
+
+---
+
+### 5.4 Option D - Custom JavaScript Integration (RECOMMENDED)
+
+#### 5.4.1 Set Environment Variables
+
+Create `.env` file in your OpenCode root:
+
+```bash
+# File: opencode/.env
+LLM_ENDPOINT=https://api.anthropic.com/v1/messages
+LLM_API_KEY=sk-ant-your-actual-key-here
+LLM_MODEL=claude-3-sonnet-20240229
+```
+
+#### 5.4.2 Add Backend Route
+
+Create `opencode/src/routes/llm.js`:
+
+```javascript
+// File: opencode/src/routes/llm.js
+const express = require('express');
+const router = express.Router();
+
+// Single-turn: answer user questions with PII masking
+router.post('/ask', async (req, res) => {
+  try {
+    const response = await fetch('http://localhost:9090/v1/query', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        text: req.body.question,
+        llm_config: {
+          api_endpoint: process.env.LLM_ENDPOINT,
+          api_key: process.env.LLM_API_KEY,
+          model: process.env.LLM_MODEL
+        }
+      })
+    });
+
+    const result = await response.json();
+    res.json({
+      question: req.body.question,
+      answer: result.deanonymized_response  // Real data restored
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+module.exports = router;
+```
+
+#### 5.4.3 Wire Route Into Main App
+
+Update `opencode/src/index.js` (or `app.js`):
+
+```javascript
+// File: opencode/src/index.js
+const express = require('express');
+const llmRoutes = require('./routes/llm');
+
+const app = express();
+app.use(express.json());
+
+// Mount the LLM routes at /api/llm
+app.use('/api/llm', llmRoutes);
+
+app.listen(3000, () => {
+  console.log('OpenCode with Privacy Filter running on port 3000');
+});
+```
+
+Now the endpoint will be accessible at: `POST http://localhost:3000/api/llm/ask`
+
+#### 5.4.4 Start OpenCode
+
+```bash
+cd opencode
+npm install  # if needed
+npm start
+
+# Users now access OpenCode at http://localhost:3000
+```
+
+---
+
+### 5.5 Integration Decision Matrix
+
+| Situation | Best Option | Effort | Code | Requirements |
+|-----------|---|---|---|---|
+| **Privacy Filter pre-configured + OpenCode supports custom endpoints** | **A: Env Vars** | 5 min | ❌ None | Part 3 done, OpenCode supports endpoints |
+| **You have nginx/haproxy in front** | **B: Reverse Proxy** | 10 min | ❌ None | nginx/haproxy available |
+| **Want type-safe, auto-generated client** | **C: OpenAPI Gen** | 20 min | Generated | OpenAPI generator CLI |
+| **Most Reliable (Recommended)** | **D: JavaScript** | 30 min | ✅ 10 lines | None - works in all cases |
+
+⚠️ **Reality Check:**
+- **Option A** is risky - requires specific OpenCode support and proper pre-configuration
+- **Option B** requires infrastructure setup (nginx/haproxy)
+- **Option C** requires build tools (OpenAPI generator)
+- **Option D** works reliably in ALL cases - recommended for production
+
+---
+
+### 5.6 User Experience
+
+**Users simply use OpenCode like normal:**
+
+```
+[OpenCode Web UI]
+[Text: "My server 192.168.1.50 is down"]
+[Click: Send]
+   ↓ (backend calls Privacy Filter behind the scenes)
+[Response: "To fix 192.168.1.50, check the logs..."]
+```
+
+**Users never see:**
+- ❌ curl commands
+- ❌ Masked text `[IP_0]`
+- ❌ API calls
+- ❌ Request/response JSON
+
+Just normal OpenCode UI interaction.
+
+---
+
+### 5.7 For Multi-turn Conversations (Optional)
+
+If you want OpenCode to remember conversation history, add this endpoint to `opencode/src/routes/llm.js`:
+
+```javascript
+// File: opencode/src/routes/llm.js (add this endpoint)
+
+// Multi-turn: preserve conversation history
+router.post('/chat', async (req, res) => {
+  try {
+    const response = await fetch('http://localhost:9090/v1/query', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        messages: req.body.messages,  // Full conversation
+        llm_config: {
+          api_endpoint: process.env.LLM_ENDPOINT,
+          api_key: process.env.LLM_API_KEY,
+          model: process.env.LLM_MODEL
+        }
+      })
+    });
+
+    const result = await response.json();
+    res.json({
+      answer: result.deanonymized_response,
+      piiDetected: result.entities.length > 0
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+```
+
+**Endpoint:** `POST http://localhost:3000/api/llm/chat`
+```json
+{
+  "messages": [
+    {"role": "user", "content": "Setup database on 192.168.1.50"},
+    {"role": "assistant", "content": "I can help setup on [IP_0]"},
+    {"role": "user", "content": "Also add replica at 10.0.0.5"}
+  ]
+}
+```
+
+**What you get back:**
+```json
+{
+  "answer": "Configure 192.168.1.50 as primary and 10.0.0.5 as replica...",
+  "piiDetected": true
+}
+```
+
+**Key features:**
+- ✅ Full conversation history sent to LLM
+- ✅ Unified masking across all turns
+- ✅ LLM understands full context
+- ✅ Response automatically de-masked
+
+---
+
+### 5.8 Testing (For Developers Only)
+
+If you want to manually test Privacy Filter in isolation:
+
+```bash
+# Optional: developers can test the Privacy Filter API
+curl -X POST http://localhost:9090/v1/query \
+  -H "Content-Type: application/json" \
+  -d '{
+    "text": "My server 192.168.1.50 is down",
+    "llm_config": {
+      "api_endpoint": "https://api.anthropic.com/v1/messages",
+      "api_key": "sk-ant-your-key",
+      "model": "claude-3-sonnet-20240229"
+    }
+  }' | jq '.deanonymized_response'
+```
+
+**Expected:**
+```
+To fix 192.168.1.50, check the logs...
+```
+
+**But users don't do this**—they use OpenCode's UI from Step 4 above.
+
+---
+
+### 5.9 API Response Details
+
+Privacy Filter returns:
+
+```json
+{
+  "original_text": "My server 192.168.1.50 (prod-db.company.net) is down.",
+  "masked_text": "My server [IP_0] ([HOSTNAME_0]) is down.",
+  "llm_response": "To fix [IP_0], check logs on [HOSTNAME_0].",
+  "deanonymized_response": "To fix 192.168.1.50, check logs on prod-db.company.net.",
+  "request_id": "550e8400-e29b-41d4-a716-446655440000",
+  "entities": [
+    {"entity": "IP", "word": "192.168.1.50", "score": 0.95},
+    {"entity": "HOSTNAME", "word": "prod-db.company.net", "score": 0.92}
+  ]
+}
+```
+
+**Your backend only needs `deanonymized_response`** (the other fields are for debugging/auditing).
 
 ---
 
@@ -455,11 +706,13 @@ ip addr show
 # Look for inet address (usually 10.x.x.x for LXD VMs)
 ```
 
-From host machine:
+From host machine, test access to Privacy Filter:
 
 ```bash
-# Access Privacy Filter
-curl http://<vm-ip>:9090/health
+# Test if Privacy Filter is accessible
+curl -X POST http://<vm-ip>:9090/v1/anonymize \
+  -H "Content-Type: application/json" \
+  -d '{"text":"test 192.168.1.1","aggregation_strategy":"simple"}' | jq .
 ```
 
 ### 7.2 Set up port forwarding (optional)
@@ -483,10 +736,9 @@ Otherwise, the native `/v1/query` endpoint is fully sufficient.
 
 ### 8.1 Create logging wrapper
 
-Create `opencode/middleware/privacy-filter-logger.js`:
+Create `opencode/src/middleware/privacy-filter-logger.js`:
 
 ```javascript
-const axios = require('axios');
 const fs = require('fs');
 const path = require('path');
 
@@ -501,7 +753,8 @@ class PrivacyFilterLogger {
 
   log(message) {
     const timestamp = new Date().toISOString();
-    const logFile = path.join(this.logDir, `privacy-filter-${new Date().toISOString().split('T')[0]}.log`);
+    const dateStr = new Date().toISOString().split('T')[0];
+    const logFile = path.join(this.logDir, `privacy-filter-${dateStr}.log`);
     fs.appendFileSync(logFile, `[${timestamp}] ${message}\n`);
     console.log(`[${timestamp}] ${message}`);
   }
@@ -513,12 +766,17 @@ class PrivacyFilterLogger {
     this.log(`[${requestId}] Input (${text.length} chars): "${text.substring(0, 60)}..."`);
 
     try {
-      const response = await axios.post(`${this.baseUrl}/v1/query`, {
-        text,
-        llm_config: llmConfig
+      const response = await fetch(`${this.baseUrl}/v1/query`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text,
+          llm_config: llmConfig
+        })
       });
 
-      const { masked_text, deanonymized_response, entities } = response.data;
+      const data = await response.json();
+      const { masked_text, deanonymized_response, entities } = data;
 
       this.log(`[${requestId}] ✅ Masking succeeded: Found ${entities.length} entities`);
       entities.forEach(e => {
@@ -528,7 +786,7 @@ class PrivacyFilterLogger {
       this.log(`[${requestId}] ✅ LLM call succeeded`);
       this.log(`[${requestId}] ✅ De-masking succeeded`);
 
-      return response.data;
+      return data;
     } catch (error) {
       this.log(`[${requestId}] ❌ Error: ${error.message}`);
       throw error;
@@ -539,16 +797,21 @@ class PrivacyFilterLogger {
 module.exports = PrivacyFilterLogger;
 ```
 
+No additional npm dependencies needed—uses Node.js built-in `fetch` and `fs`.
+
 ### 8.2 Use in OpenCode
 
-```javascript
-const express = require('express');
-const PrivacyFilterLogger = require('./middleware/privacy-filter-logger');
+Update `opencode/src/routes/llm.js` to use logging:
 
-const app = express();
+```javascript
+// File: opencode/src/routes/llm.js
+const express = require('express');
+const PrivacyFilterLogger = require('../middleware/privacy-filter-logger');
+
+const router = express.Router();
 const privacyFilter = new PrivacyFilterLogger();
 
-app.post('/api/llm/ask', async (req, res) => {
+router.post('/ask', async (req, res) => {
   try {
     const result = await privacyFilter.queryWithLLM(req.body.question, {
       api_endpoint: process.env.LLM_ENDPOINT,
@@ -566,8 +829,10 @@ app.post('/api/llm/ask', async (req, res) => {
   }
 });
 
-app.listen(3000, () => console.log('OpenCode ready'));
+module.exports = router;
 ```
+
+**Logs** are automatically saved to `opencode/logs/privacy-filter-YYYY-MM-DD.log`
 
 ---
 
@@ -618,3 +883,76 @@ You now have:
 **For developers**: Optional logging wrapper available if needed.
 
 The LLM **never sees real infrastructure data**—perfect for DevOps asking sensitive questions.
+
+---
+
+## Appendix: Context Preservation & Unified Masking
+
+### How Multi-Turn Context Works
+
+**Key Feature**: The `/v1/query` endpoint sends the **entire conversation history** to the LLM while maintaining **consistent masking** across all turns.
+
+#### Problem (Before):
+```
+Turn 1: "Setup on 192.168.1.50"
+        → Sent as [{"role": "user", "content": "Setup on [IP_0]"}]
+
+Turn 2: "Also add 10.0.0.5"
+        → Sent as [{"role": "user", "content": "Also add [IP_1]"}]
+        
+❌ LLM lost Turn 1 context!
+```
+
+#### Solution (After):
+```
+Turn 1: "Setup on 192.168.1.50"
+        Mapping: [IP_0] → 192.168.1.50
+
+Turn 2: "Also add 10.0.0.5"
+        Mapping: [IP_1] → 10.0.0.5
+        
+        Sent as:
+        [
+          {"role": "user", "content": "Setup on [IP_0]"},
+          {"role": "assistant", "content": "OK, [IP_0] setup..."},
+          {"role": "user", "content": "Also add [IP_1]"}
+        ]
+        
+✅ LLM has full context AND consistent masking!
+```
+
+### Unified Mapping Example
+
+Same entity always gets the same mask throughout the conversation:
+
+```
+Conversation references to 192.168.1.50:
+  Message 1: "Server at 192.168.1.50"           → [IP_0]
+  Message 2: "Replicate from 192.168.1.50"       → [IP_0]
+  Message 3: "Configure 192.168.1.50 as primary" → [IP_0]
+  LLM says: "Setup [IP_0]"                        → De-masked to 192.168.1.50
+  
+Result: LLM sees consistent [IP_0] throughout, ensuring understanding
+```
+
+### Implementation
+
+1. **Extract entities from all user messages** in the conversation
+2. **Build unified mapping** (deduplicate by value)
+   - If `192.168.1.50` appears 3 times, it gets `[IP_0]` all 3 times
+3. **Apply mapping consistently** to all messages
+4. **Send full history** to LLM with masks
+5. **De-mask response** using the same mapping
+
+### Why This Matters
+
+Without unified masking, LLM might see:
+```
+"Configure [IP_0] as primary"
+"Replicate from [IP_7]"  ← Different mask for same IP!
+"Setup [IP_2]"            ← Another different mask!
+```
+
+LLM would think these are three different IPs, leading to incorrect advice.
+
+With unified masking, LLM correctly understands it's the same server referenced multiple times.
