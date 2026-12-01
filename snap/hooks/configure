@@ -1,0 +1,16 @@
+#!/bin/bash -eu
+
+# Configure hook: handles snap option changes
+# Called when users run: snap set privacy-filter <option>=<value>
+
+# Log changes for debugging
+if snapctl services privacy-filter.server | grep -q "active"; then
+  # Service is running - options will take effect after restart
+  echo "Privacy Filter snap options updated. Restart the service for changes to take effect:"
+  echo "  snap restart privacy-filter.server"
+else
+  # Service not running - options will take effect on next start
+  echo "Snap options configured successfully."
+fi
+
+exit 0

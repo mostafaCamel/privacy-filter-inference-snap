@@ -455,8 +455,106 @@ print(f"Restored: {deanon_resp.json()['text']}")
 
 ---
 
+## Snap Configuration Options
+
+Privacy Filter can be configured via snap options for persistent behavior without code changes.
+
+### View Current Configuration
+
+```bash
+# View all snap options
+snap get privacy-filter
+
+# View specific LLM configuration
+snap get privacy-filter llm-endpoint llm-api-key llm-model
+```
+
+### Network Entity Detection (Optional)
+
+By default, Privacy Filter detects standard PII (email, phone, credit card, SSN). Enable network entity detection:
+
+```bash
+# Enable network entity detection
+snap set privacy-filter detect-networks=true
+
+# Enable specific network entity types
+snap set privacy-filter ipv4-enabled=true
+snap set privacy-filter ipv6-enabled=true
+snap set privacy-filter cidr-enabled=true
+snap set privacy-filter hostname-enabled=true
+snap set privacy-filter mac-address-enabled=true
+
+# Restart server to apply
+snap restart privacy-filter.server
+```
+
+**What gets masked:**
+- IPv4: `192.168.1.50` → `[IP_0]`
+- IPv6: `2001:db8::1` → `[IP_1]`
+- CIDR: `10.0.0.0/8` → `[CIDR_0]`
+- Hostnames: `db.prod.internal` → `[HOSTNAME_0]`
+- MAC: `aa:bb:cc:dd:ee:ff` → `[MAC_0]`
+
+### LLM Configuration (Optional Pre-configuration)
+
+Pre-configure LLM credentials for use with `/v1/query` endpoint:
+
+```bash
+# Set LLM endpoint
+snap set privacy-filter llm-endpoint="https://api.anthropic.com/v1/messages"
+
+# Set LLM API key (stored securely in snap)
+snap set privacy-filter llm-api-key="sk-ant-your-actual-key"
+
+# Set LLM model (optional, defaults to claude-3-sonnet-20240229)
+snap set privacy-filter llm-model="claude-3-sonnet-20240229"
+
+# ⚠️ IMPORTANT: Restart server to apply changes
+snap restart privacy-filter.server
+```
+
+**How it works:**
+- When `/v1/query` is called without `llm_config`, it uses these pre-configured values
+- If `/v1/query` request includes `llm_config`, the request values override snap config
+- This allows optional pre-configuration while maintaining flexibility
+- **Changes take effect only after restart** (the configure hook will remind you)
+
+**Security note:**
+- API keys are stored in snap options (confined by snap security model)
+- For multi-user systems, consider using per-request `llm_config` instead
+
+### Verify Configuration
+
+```bash
+# Check if LLM is pre-configured
+curl http://localhost:9090/v1/config | jq '.llm_configuration'
+
+# Expected output if configured:
+# {
+#   "configured": true,
+#   "endpoint": "https://api.anthropic.com...",
+#   "model": "claude-3-sonnet-20240229"
+# }
+```
+
+### Engine Selection
+
+```bash
+# View available engines
+snap get privacy-filter engine
+
+# Set engine (default is cpu)
+snap set privacy-filter engine="cpu"
+
+# Restart to apply
+snap restart privacy-filter.server
+```
+
+---
+
 ## See Also
 
 - [HARNESS_INTEGRATION.md](HARNESS_INTEGRATION.md) - How to integrate with harnesses
 - [DEANONYMIZATION_AND_REMAPPING.md](DEANONYMIZATION_AND_REMAPPING.md) - Design principles
 - [QUICKSTART.md](QUICKSTART.md) - Quick start guide
+- [INTEGRATION_GUIDE.md](INTEGRATION_GUIDE.md) - OpenCode integration with snap options

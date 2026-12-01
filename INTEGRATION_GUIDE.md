@@ -29,15 +29,17 @@ User gets answer
 | Need | Effort | Code Required | Path |
 |------|--------|----------------|------|
 | **End user**: Just want Privacy Filter to work | 15 mins | ❌ None | Part 1-4 + Part 6.1 |
-| **OpenCode user (Option A)**: Environment vars only | 5 mins | ❌ None | Part 1-4 + Section 5.1 |
-| **OpenCode user (Option B)**: Reverse proxy | 10 mins | ❌ None | Part 1-4 + Section 5.2 |
-| **OpenCode user (Option D)**: Custom integration | 30 mins | ✅ 10 lines JS | Part 1-4 + Section 5.5 |
+| **OpenCode user (Option A)**: Pre-configured LLM in snap | 5 mins | ❌ None | Part 1-4 + Section 5.1 |
+| **OpenCode user (Option B)**: Per-request credentials | 15 mins | ✅ 10 lines | Part 1-4 + Section 5.2 |
+| **OpenCode user (Option C)**: Reverse proxy + snap config | 15 mins | ❌ None | Part 1-4 + Section 5.3 |
+| **OpenCode user (Option E)**: Custom JavaScript | 30 mins | ✅ 10 lines JS | Part 1-4 + Section 5.5 |
 | **Ops**: Need audit logs for compliance | +15 mins | ⚠️ Optional logging | Add Part 8 |
 
 **TL;DR**: 
-- **Option A** (env vars): Zero code if OpenCode supports custom endpoints
-- **Option B** (proxy): Zero code if you have nginx/haproxy
-- **Option D** (JS - Recommended): Full control with 10 lines of code
+- **Option A** (pre-configured snap): Zero code, simplest setup ✅ **RECOMMENDED**
+- **Option B** (per-request): Flexible, needs 10 lines of backend code
+- **Option C** (reverse proxy): Zero code if you have nginx/haproxy already
+- **Option E** (custom JS): Full control, works in all cases
 - **OpenAPI schema available**: `GET http://localhost:9090/openapi.json`
 
 ---
@@ -48,7 +50,10 @@ User gets answer
 
 ```bash
 # On your host machine
-lxc launch ubuntu:26.04 privacy-filter-vm --vm --config limits.cpu=4 --config limits.memory=8GB
+lxc launch ubuntu:26.04 privacy-filter-vm --vm \
+  --config limits.cpu=4 \
+  --config limits.memory=8GiB \
+  --config limits.disk=50GiB
 
 # Wait for VM to be ready
 lxc exec privacy-filter-vm -- cloud-init status --wait
@@ -56,6 +61,11 @@ lxc exec privacy-filter-vm -- cloud-init status --wait
 # Enter the VM
 lxc exec privacy-filter-vm -- bash
 ```
+
+**Note on disk size:**
+- The snap build (including model weights) requires ~40GB
+- 50GB gives comfortable headroom for `/tmp`, build artifacts, and testing
+- If you have constrained disk space on host, minimum 30GB (but 50GB recommended)
 
 ### 1.2 Inside the VM: Update and install dependencies
 
@@ -75,8 +85,14 @@ apt install -y snapd
 systemctl start snapd
 systemctl enable snapd
 
+snap refresh
+
+apt autoremove -y
+
 # Verify snapd
 snap version
+
+reboot
 ```
 
 ---
@@ -112,18 +128,38 @@ snap services privacy-filter
 Inside the VM:
 
 ```bash
-# Set LLM endpoint (Claude)
-snap set privacy-filter llm-endpoint="https://api.anthropic.com/v1/messages"
-
-# Set LLM API key (store securely)
-snap set privacy-filter llm-api-key="sk-ant-your-actual-key-here"
-
 # Set to CPU mode (default)
 snap set privacy-filter engine="cpu"
 
 # View all options
 snap get privacy-filter
 ```
+
+**New: LLM Configuration in Snap Options (Optional)**
+
+As of recent updates, Privacy Filter **CAN now store LLM credentials in snap options** for pre-configuration:
+
+```bash
+# OPTIONAL: Pre-configure LLM credentials in snap
+snap set privacy-filter llm-endpoint="https://api.anthropic.com/v1/messages"
+snap set privacy-filter llm-api-key="sk-ant-your-actual-key"
+snap set privacy-filter llm-model="deepseek/deepseek-v4.1-flash-1017"
+
+# Then restart to apply
+snap restart privacy-filter.server
+```
+
+**When to use snap-configured LLM:**
+- ✅ Single LLM for entire deployment
+- ✅ You want simplest OpenCode integration (Option A, Section 5.1)
+- ✅ You want credentials in one secure place
+
+**When to use per-request credentials:**
+- ✅ Multiple LLMs needed
+- ✅ Per-request credential switching (Section 5.2 or 5.5)
+- ✅ You prefer not to store credentials in snap
+
+See **Part 5** for integration options.
 
 ### 3.2 Start Privacy Filter daemon
 
@@ -143,23 +179,63 @@ snap logs privacy-filter.server -f
 
 Expected output: Service is `active` on port `9090`.
 
+### 3.3 (Optional) Enable Network Entity Detection (IPs, CIDRs, Hostnames, MAC)
+
+By default, Privacy Filter masks PII entities (email, phone, credit card, SSN). To also detect and mask **network entities**, configure these snap options:
+
+```bash
+# Enable network entity detection (regex-based pattern matching)
+sudo snap set privacy-filter detect-networks=true
+
+# Enable specific entity types you want to mask:
+sudo snap set privacy-filter ipv4-enabled=true
+sudo snap set privacy-filter ipv6-enabled=true
+sudo snap set privacy-filter cidr-enabled=true
+sudo snap set privacy-filter hostname-enabled=true
+sudo snap set privacy-filter mac-address-enabled=true
+```
+
+**What this enables:**
+- IPv4 addresses: `192.168.1.50` → `[IP_0]`
+- IPv6 addresses: `2001:db8::1` → `[IP_0]`
+- CIDR blocks: `10.0.0.0/8` → `[CIDR_0]`
+- Hostnames: `db.prod.internal` → `[HOSTNAME_0]`
+- MAC addresses: `aa:bb:cc:dd:ee:ff` → `[MAC_0]`
+
+**Verify configuration:**
+```bash
+# View all options
+snap get privacy-filter
+```
+
+**Restart service to apply changes:**
+```bash
+snap restart privacy-filter.server
+```
+
+**Note:** Network entity detection uses regex patterns. For best accuracy with your specific infrastructure, see [NETWORK_ENTITY_EXTENSION.md](../NETWORK_ENTITY_EXTENSION.md) for fine-tuning options.
+
 ---
 
 ## Part 4: Network Entity Masking (IPs, CIDRs, Hostnames)
 
 ### 4.1 Understand what Privacy Filter masks
 
-The Privacy Filter model detects and masks:
+Privacy Filter detects and masks PII entities by default:
 
-| Entity Type | Example | Masked As |
-|------------|---------|-----------|
-| IP Address | 192.168.1.50 | [IP_0], [IP_1], etc. |
-| CIDR | 10.0.0.0/8 | [CIDR_0], [CIDR_1], etc. |
-| Hostname | db-server.prod | [HOSTNAME_0], [HOSTNAME_1], etc. |
-| Email | user@example.com | [EMAIL_0], [EMAIL_1], etc. |
-| Phone | +1-555-0123 | [PHONE_0], [PHONE_1], etc. |
-| Credit Card | 4111-1111-1111-1111 | [CC_0], [CC_1], etc. |
-| SSN | 123-45-6789 | [SSN_0], [SSN_1], etc. |
+| Entity Type | Example | Masked As | Required? |
+|------------|---------|-----------|-----------|
+| Email | user@example.com | [EMAIL_0], [EMAIL_1], etc. | ✅ Always |
+| Phone | +1-555-0123 | [PHONE_0], [PHONE_1], etc. | ✅ Always |
+| Credit Card | 4111-1111-1111-1111 | [CC_0], [CC_1], etc. | ✅ Always |
+| SSN | 123-45-6789 | [SSN_0], [SSN_1], etc. | ✅ Always |
+| IP Address | 192.168.1.50 | [IP_0], [IP_1], etc. | ⚠️ Optional* |
+| IPv6 | 2001:db8::1 | [IP_0], [IP_1], etc. | ⚠️ Optional* |
+| CIDR | 10.0.0.0/8 | [CIDR_0], [CIDR_1], etc. | ⚠️ Optional* |
+| Hostname | db-server.prod | [HOSTNAME_0], [HOSTNAME_1], etc. | ⚠️ Optional* |
+| MAC Address | aa:bb:cc:dd:ee:ff | [MAC_0], [MAC_1], etc. | ⚠️ Optional* |
+
+**Note:** *Network entities (IP, CIDR, Hostname, MAC) must be explicitly enabled in **Part 3.3** above.
 
 ### 4.2 Test masking endpoint
 
@@ -236,48 +312,70 @@ curl -X POST http://localhost:9090/v1/deanonymize \
 
 ## Part 5: Using Privacy Filter (For OpenCode Users)
 
-⚠️ **CRITICAL ARCHITECTURAL POINT:**
+✅ **NEW: LLM credentials CAN now be pre-configured in the snap!**
 
-Privacy Filter's `/v1/query` endpoint requires LLM credentials in the request body:
+Privacy Filter's `/v1/query` endpoint now supports **TWO ways** to get LLM credentials:
 
-```json
-{
-  "text": "user question",
-  "llm_config": {
-    "api_endpoint": "https://api.anthropic.com/v1/messages",
-    "api_key": "sk-ant-...",
-    "model": "claude-3-sonnet-20240229"
-  }
-}
+**Option 1: Pre-configured via snap (NEW - Easiest)**
+```bash
+# Set LLM credentials once in snap
+snap set privacy-filter llm-endpoint="https://api.anthropic.com/v1/messages"
+snap set privacy-filter llm-api-key="sk-ant-your-actual-key"
+snap set privacy-filter llm-model="claude-3-sonnet-20240229"
+
+# Then OpenCode just calls Privacy Filter, no credentials in request needed
+curl -X POST http://localhost:9090/v1/query \
+  -H "Content-Type: application/json" \
+  -d '{"text": "My database at 192.168.1.50 is down"}'
 ```
 
-**The llm_config must come from SOMEWHERE:**
-- ✅ **Option D (JS):** OpenCode backend constructs it explicitly
-- ✅ **Option A/B:** Privacy Filter pre-configured (Part 3) OR OpenCode passes it through
-- ⚠️ **Option C (OpenAPI Gen):** Auto-generated client must handle llm_config
-
-**You CANNOT just point OpenCode to Privacy Filter without handling llm_config.**
+**Option 2: Per-request credentials (For flexibility)**
+```bash
+# No snap configuration, pass credentials in each request
+curl -X POST http://localhost:9090/v1/query \
+  -H "Content-Type: application/json" \
+  -d '{
+    "text": "My database at 192.168.1.50 is down",
+    "llm_config": {
+      "api_endpoint": "https://api.anthropic.com/v1/messages",
+      "api_key": "sk-ant-your-actual-key",
+      "model": "claude-3-sonnet-20240229"
+    }
+  }'
+```
 
 ---
 
-### 5.1 Option A: Environment Variables Only (Zero Code)
+### 5.1 Option A: Pre-Configured LLM (Zero OpenCode code changes) ✅ NOW WORKS
 
-⚠️ **IMPORTANT PREREQUISITE:** Privacy Filter MUST be pre-configured with LLM credentials (from Part 3)
+**This is the EASIEST option if you just want to anonymize data before sending to LLM:**
 
-**This option works only if:**
-1. Privacy Filter snap is configured with LLM credentials (Part 3), AND
-2. OpenCode supports custom LLM endpoints AND passes request body unchanged
+**Setup (once per VM):**
 
-**If you completed Part 3, Privacy Filter already has:**
 ```bash
+# Step 1: Configure LLM credentials in snap
 snap set privacy-filter llm-endpoint="https://api.anthropic.com/v1/messages"
-snap set privacy-filter llm-api-key="sk-ant-your-key"
+snap set privacy-filter llm-api-key="sk-ant-your-actual-key"
+snap set privacy-filter llm-model="claude-3-sonnet-20240229"
+
+# Step 2: Restart server to apply changes
+snap restart privacy-filter.server
+
+# Step 3: Verify configuration
+curl http://localhost:9090/v1/config | jq '.llm_configuration'
 ```
 
-**Setup:**
+**Important:** After running `snap set`, you **must restart** the server for changes to take effect:
+```bash
+snap restart privacy-filter.server
+```
+
+(The configure hook will remind you of this automatically)
+
+**OpenCode setup:**
 
 ```bash
-# In VM with Privacy Filter running (already configured from Part 3)
+# Simply point OpenCode to Privacy Filter
 export LLM_ENDPOINT="http://localhost:9090/v1/query"
 
 cd opencode
@@ -285,36 +383,87 @@ npm start
 ```
 
 **How it works:**
-1. OpenCode sends request to Privacy Filter's `/v1/query` endpoint
-2. Privacy Filter uses its pre-configured LLM credentials from snap settings
-3. Privacy Filter anonymizes → calls LLM → de-anonymizes
-4. Response returned with real data restored
+1. OpenCode sends normal request (no llm_config needed):
+   ```json
+   {"text": "My database at 192.168.1.50 is down"}
+   ```
+2. Privacy Filter uses pre-configured LLM credentials from snap options
+3. Privacy Filter anonymizes text → calls LLM → de-anonymizes response
+4. OpenCode gets back normal text with real data restored
 
 **Pros:**
-- ✅ Zero code changes in OpenCode
-- ✅ Simplest setup (if prerequisites met)
+- ✅ **ZERO code changes in OpenCode**
+- ✅ Credentials configured once in snap
+- ✅ Simple setup (just point OpenCode to Privacy Filter)
+- ✅ Works with any OpenCode version
+- ✅ Credentials can be changed without restarting snap
 
 **Cons:**
-- ❌ Requires Privacy Filter to be pre-configured (Part 3)
-- ❌ Requires OpenCode to support custom endpoints
-- ❌ Limited flexibility (can't switch LLM without reconfiguring snap)
-- ❌ Limited error handling
+- ❌ Credentials stored in snap (less flexible for multi-LLM)
+- ❌ Can't switch LLM without reconfiguring snap
+- ❌ Credentials tied to VM (not portable)
 
 **Reality Check:**
-Only use this if **BOTH** conditions are true:
-1. ✅ Privacy Filter is pre-configured with LLM credentials (Part 3)
-2. ✅ OpenCode sends requests to custom LLM endpoints unchanged
-
-If either is false, use **Option B, C, or D instead.**
+✅ This option NOW WORKS as of the latest snap implementation!
 
 ---
 
-### 5.2 Option B: Reverse Proxy (Zero Code)
+### 5.2 Option B: Per-Request Credentials (Override snap config)
 
-**Use a reverse proxy to route OpenCode's LLM requests to Privacy Filter:**
+### 5.2 Option B: Per-Request Credentials (Override snap config)
+
+**Use this if you need to switch LLMs dynamically without reconfiguring snap:**
 
 ```bash
-# Example: nginx reverse proxy
+# No snap configuration needed (or set defaults if desired)
+# Each request provides its own credentials
+
+curl -X POST http://localhost:9090/v1/query \
+  -H "Content-Type: application/json" \
+  -d '{
+    "text": "My database at 192.168.1.50 is down",
+    "llm_config": {
+      "api_endpoint": "https://api.anthropic.com/v1/messages",
+      "api_key": "sk-ant-your-actual-key",
+      "model": "claude-3-sonnet-20240229"
+    }
+  }'
+```
+
+**How it works:**
+1. OpenCode sends request with llm_config in body
+2. Privacy Filter checks: request llm_config → use it; else use snap config
+3. Privacy Filter anonymizes text → calls LLM → de-anonymizes response
+4. Response returned with real data restored
+
+**Pros:**
+- ✅ Full flexibility - switch LLMs per request
+- ✅ No pre-configuration needed
+- ✅ Per-request credentials override snap defaults
+- ✅ Works even if snap is not configured
+
+**Cons:**
+- ❌ Requires backend code to construct llm_config
+- ❌ Credentials sent in every request (larger payloads)
+- ❌ Less convenient than pre-configured option
+
+**When to use:**
+- You need to support multiple different LLMs
+- Different user groups should use different LLMs
+- Credentials change frequently
+- You prefer not to store credentials in snap
+
+**OpenCode Integration:**
+Requires backend code (see **Option D** below for JavaScript reference implementation)
+
+---
+
+### 5.3 Option C: Reverse Proxy + Pre-configured LLM
+
+**Use this if you have nginx/haproxy and want centralized routing with pre-configured credentials:**
+
+```bash
+# Example: nginx reverse proxy config
 server {
     listen 9090;
     
@@ -326,27 +475,48 @@ server {
 }
 ```
 
-**Then set:**
+**VM Setup:**
+
 ```bash
+# Configure LLM in snap (used automatically by proxy)
+snap set privacy-filter llm-endpoint="https://api.anthropic.com/v1/messages"
+snap set privacy-filter llm-api-key="sk-ant-your-actual-key"
+
+# Then point OpenCode to proxy
 export LLM_ENDPOINT="http://localhost:9090/v1/query"
 ```
 
+**How it works:**
+1. OpenCode sends request to proxy at http://localhost:9090/v1/query
+2. Proxy forwards to Privacy Filter at http://privacy-filter-snap:9090/v1/query
+3. Privacy Filter uses pre-configured snap credentials
+4. Privacy Filter anonymizes → calls LLM → de-anonymizes
+5. Response returned through proxy
+
 **Pros:**
-- ✅ Zero code
-- ✅ Works with any OpenCode setup
-- ✅ Can add logging at proxy level
+- ✅ Centralized routing
+- ✅ Can add logging/monitoring at proxy level
+- ✅ Pre-configured credentials in snap
+- ✅ Zero OpenCode code changes
 
 **Cons:**
 - ❌ Requires nginx/haproxy setup
-- ❌ Less control over request flow
+- ❌ Additional infrastructure component
+- ❌ Proxy overhead on every request
+
+**When to use:**
+- You have nginx/haproxy already running
+- You want centralized logging of LLM requests
+- You're comfortable managing infrastructure
+- You want pre-configured credentials
 
 ---
 
-### 5.3 Option C: OpenAPI Client Generation (Auto-generated Code)
+### 5.4 Option D: OpenAPI Client Generation
 
 Privacy Filter is built with **FastAPI**, which automatically exposes an OpenAPI schema.
 
-#### 5.3.1 View API documentation interactively
+#### 5.4.1 View API documentation interactively
 
 Inside the VM:
 
@@ -368,7 +538,7 @@ POST /v1/deanonymize    - Restore PII using request_id
 POST /v1/query          - Full pipeline (mask → LLM → de-mask)
 ```
 
-#### 5.3.2 Download OpenAPI Schema for Tooling
+#### 5.4.2 Download OpenAPI Schema for Tooling
 
 ```bash
 # Save schema for code generation
@@ -387,27 +557,55 @@ openapi-generator-cli generate \
 - ✅ Integrate with low-code platforms (Postman, Insomnia)
 - ✅ Auto-generate documentation
 
+**How it works:**
+1. Generate client code from OpenAPI schema
+2. Generated client builds requests with proper structure
+3. If using per-request credentials: construct llm_config in your code
+4. If using snap pre-config: request doesn't need llm_config
+5. Generated client sends request to Privacy Filter
+6. Privacy Filter anonymizes → calls LLM → de-anonymizes
+
 **Pros:**
 - ✅ Strongly typed, IDE autocomplete
 - ✅ Generated from official schema
+- ✅ Multi-language support (Python, TypeScript, Go, etc.)
 - ✅ Less manual code
-- ✅ Multi-language support
 
 **Cons:**
-- ❌ Requires OpenAPI generator setup
+- ❌ Requires OpenAPI generator setup and tools
 - ❌ Code generation step needed after schema changes
+- ❌ Generated code is usually verbose
+- ❌ Still requires you to construct llm_config manually
+
+**When to use:**
+- You have automated tooling set up for code generation
+- You want type safety across your stack
+- You need to support multiple programming languages
+- You prefer not to hand-code API client logic
 
 ---
 
-## 🎯 Recommendation: Use Option D (JavaScript) for Production
+## 🎯 Recommendation: Option A (Pre-Configured) for Simplicity, Option E (JavaScript) for Flexibility
 
-**Why Option D is Most Reliable:**
+**Option A (Pre-Configured LLM) is Best For:**
 
-1. ✅ **Explicit Control** - You construct llm_config in backend code
-2. ✅ **Works in ALL cases** - No dependency on OpenCode features or snap pre-config
-3. ✅ **Error Handling** - Can catch and log failures
-4. ✅ **Easy to Debug** - Backend code is visible and testable
-5. ✅ **Future Proof** - If Privacy Filter API changes, easy to update
+1. ✅ **Simplest setup** - Just set snap options once
+2. ✅ **Zero OpenCode changes** - Works with any version
+3. ✅ **Easy to change LLM** - Just update snap options
+4. ✅ **Perfect for single-LLM deployments** - Most common case
+5. ✅ **Credentials in one secure place** - Snap options
+
+**Option E (Custom JavaScript) is Best For:**
+
+1. ✅ **Multiple LLMs** - Different credentials per request
+2. ✅ **Full control** - You decide how to handle credentials
+3. ✅ **Error handling** - Can catch and log failures
+4. ✅ **Future Proof** - If Privacy Filter API changes, easy to update
+
+**Don't Use:**
+- ❌ **Option B** - Only if you absolutely need per-request flexibility without backend code
+- ❌ **Option C** - Complex to set up nginx/haproxy for simple use case
+- ❌ **Option D** - Code generation adds complexity for questionable benefit
 
 **Why Options A/B/C Have Limitations:**
 
@@ -421,9 +619,11 @@ openapi-generator-cli generate \
 
 ---
 
-### 5.4 Option D - Custom JavaScript Integration (RECOMMENDED)
+### 5.5 Option E: Custom JavaScript Integration (For Multi-LLM Flexibility)
 
-#### 5.4.1 Set Environment Variables
+**Use this if you need to support multiple LLMs or per-request credential switching:**
+
+#### 5.5.1 Set Environment Variables
 
 Create `.env` file in your OpenCode root:
 
@@ -434,7 +634,7 @@ LLM_API_KEY=sk-ant-your-actual-key-here
 LLM_MODEL=claude-3-sonnet-20240229
 ```
 
-#### 5.4.2 Add Backend Route
+#### 5.5.2 Add Backend Route
 
 Create `opencode/src/routes/llm.js`:
 
@@ -472,7 +672,7 @@ router.post('/ask', async (req, res) => {
 module.exports = router;
 ```
 
-#### 5.4.3 Wire Route Into Main App
+#### 5.5.3 Wire Route Into Main App
 
 Update `opencode/src/index.js` (or `app.js`):
 
@@ -494,7 +694,7 @@ app.listen(3000, () => {
 
 Now the endpoint will be accessible at: `POST http://localhost:3000/api/llm/ask`
 
-#### 5.4.4 Start OpenCode
+#### 5.5.4 Start OpenCode
 
 ```bash
 cd opencode
@@ -506,24 +706,23 @@ npm start
 
 ---
 
-### 5.5 Integration Decision Matrix
+### 5.6 Integration Decision Matrix
 
 | Situation | Best Option | Effort | Code | Requirements |
 |-----------|---|---|---|---|
-| **Privacy Filter pre-configured + OpenCode supports custom endpoints** | **A: Env Vars** | 5 min | ❌ None | Part 3 done, OpenCode supports endpoints |
-| **You have nginx/haproxy in front** | **B: Reverse Proxy** | 10 min | ❌ None | nginx/haproxy available |
-| **Want type-safe, auto-generated client** | **C: OpenAPI Gen** | 20 min | Generated | OpenAPI generator CLI |
-| **Most Reliable (Recommended)** | **D: JavaScript** | 30 min | ✅ 10 lines | None - works in all cases |
+| **Single LLM, simplest setup** | **A: Pre-Configured Snap** | 5 min | ❌ None | snap options set, OpenCode points to Privacy Filter |
+| **Dynamic LLM switching per request** | **B: Per-Request Credentials** | 15 min | ✅ 10 lines | Backend code to construct llm_config |
+| **Have nginx/haproxy + pre-config** | **C: Reverse Proxy** | 15 min | ❌ None | nginx/haproxy available |
+| **Want type-safe, auto-generated client** | **D: OpenAPI Gen** | 20 min | Generated | OpenAPI generator CLI |
+| **Full backend control, flexible** | **E: Custom JavaScript** | 30 min | ✅ 10 lines JS | None - works in all cases |
 
-⚠️ **Reality Check:**
-- **Option A** is risky - requires specific OpenCode support and proper pre-configuration
-- **Option B** requires infrastructure setup (nginx/haproxy)
-- **Option C** requires build tools (OpenAPI generator)
-- **Option D** works reliably in ALL cases - recommended for production
+✅ **Recommended Setup:**
+- **For most users:** Option A (pre-configured snap) + simple endpoint pointer
+- **If you need flexibility:** Option E (custom JavaScript) with environment variables
 
 ---
 
-### 5.6 User Experience
+### 5.7 User Experience
 
 **Users simply use OpenCode like normal:**
 
@@ -545,14 +744,14 @@ Just normal OpenCode UI interaction.
 
 ---
 
-### 5.7 For Multi-turn Conversations (Optional)
+### 5.8 Multi-Turn Conversations with Full History (Optional)
 
-If you want OpenCode to remember conversation history, add this endpoint to `opencode/src/routes/llm.js`:
+If you want OpenCode to remember conversation history with unified PII masking, add this endpoint to `opencode/src/routes/llm.js`:
 
 ```javascript
 // File: opencode/src/routes/llm.js (add this endpoint)
 
-// Multi-turn: preserve conversation history
+// Multi-turn: preserve conversation history with unified masking
 router.post('/chat', async (req, res) => {
   try {
     const response = await fetch('http://localhost:9090/v1/query', {
@@ -580,17 +779,19 @@ router.post('/chat', async (req, res) => {
 ```
 
 **Endpoint:** `POST http://localhost:3000/api/llm/chat`
+
+**Request:**
 ```json
 {
   "messages": [
     {"role": "user", "content": "Setup database on 192.168.1.50"},
-    {"role": "assistant", "content": "I can help setup on [IP_0]"},
+    {"role": "assistant", "content": "I can help setup"},
     {"role": "user", "content": "Also add replica at 10.0.0.5"}
   ]
 }
 ```
 
-**What you get back:**
+**Response:**
 ```json
 {
   "answer": "Configure 192.168.1.50 as primary and 10.0.0.5 as replica...",
@@ -600,18 +801,23 @@ router.post('/chat', async (req, res) => {
 
 **Key features:**
 - ✅ Full conversation history sent to LLM
-- ✅ Unified masking across all turns
+- ✅ Unified masking across all turns (same IP always gets same mask)
 - ✅ LLM understands full context
-- ✅ Response automatically de-masked
+- ✅ Response automatically de-masked with real data
 
 ---
 
-### 5.8 Testing (For Developers Only)
+### 5.9 Testing (For Developers Only)
 
 If you want to manually test Privacy Filter in isolation:
 
 ```bash
-# Optional: developers can test the Privacy Filter API
+# Option A: Using snap pre-configured credentials
+curl -X POST http://localhost:9090/v1/query \
+  -H "Content-Type: application/json" \
+  -d '{"text": "My server 192.168.1.50 is down"}' | jq '.deanonymized_response'
+
+# Option B: Providing credentials in request
 curl -X POST http://localhost:9090/v1/query \
   -H "Content-Type: application/json" \
   -d '{
@@ -624,7 +830,7 @@ curl -X POST http://localhost:9090/v1/query \
   }' | jq '.deanonymized_response'
 ```
 
-**Expected:**
+**Expected output:**
 ```
 To fix 192.168.1.50, check the logs...
 ```
@@ -633,7 +839,7 @@ To fix 192.168.1.50, check the logs...
 
 ---
 
-### 5.9 API Response Details
+### 5.10 API Response Details
 
 Privacy Filter returns:
 

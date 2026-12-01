@@ -307,7 +307,7 @@ Welcome to the Privacy Filter Inference Snap project! This document serves as a 
 | PROJECT_SUMMARY.md | 350 | 15 | Overview, roadmap, next steps |
 | BUILD.md | 625 | 15 | Build, engine selection, model caching, troubleshooting |
 | HARNESS_INTEGRATION.md | 14,225 | 20 | Harness patterns, OpenCode, OMP, Python clients |
-| INTEGRATION_GUIDE.md | 958 | 14 | LXD VM setup, OpenCode integration, 4 integration options |
+| INTEGRATION_GUIDE.md | 998 | 14 | LXD VM setup, network detection config, OpenCode integration, 4 integration options |
 | HUGGINGFACE_VERSIONING.md | 10,593 | 18 | Versioning, reproducibility, CI/CD, checksums |
 | NETWORK_ENTITY_EXTENSION.md | 17,222 | 22 | Network entity detection, fine-tuning, config |
 | DEANONYMIZATION_AND_REMAPPING.md | 10,170 | 15 | ⚠️ CRITICAL: Masking vs de-anonymization, mapping |
@@ -316,7 +316,7 @@ Welcome to the Privacy Filter Inference Snap project! This document serves as a 
 | DEVELOP.md | 300 | 12 | Setup, development, testing, debugging |
 | ARCHITECTURE.md | 350 | 15 | Design, data flow, extensibility |
 | VALIDATION_CHECKLIST.md | 200 | 10 | Verification, status, next steps |
-| **Total** | **91,743+** | **197** | **Comprehensive production-ready documentation + download_model.sh** |
+| **Total** | **91,783+** | **197** | **Comprehensive production-ready documentation + download_model.sh** |
 
 ## ✨ Key Features
 
