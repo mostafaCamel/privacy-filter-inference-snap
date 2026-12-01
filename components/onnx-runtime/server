@@ -271,6 +271,228 @@ def list_mappings():
     }
 
 
+@app.post("/v1/query")
+def query_with_llm(request: dict):
+    """
+    End-to-end query with LLM integration (full pipeline in snap)
+    
+    Supports both single-turn and multi-turn conversations with full context preservation.
+    OpenCode/harness sends the conversation history (or just the current message).
+    Privacy Filter handles: mask ALL messages → LLM call → demask ALL responses
+    
+    Request (single turn):
+    {
+      "text": "My server 192.168.1.50 is down",
+      "llm_config": {
+        "api_endpoint": "https://api.anthropic.com/v1/messages",
+        "api_key": "sk-ant-...",
+        "model": "claude-3-sonnet-20240229"
+      }
+    }
+    
+    Request (multi-turn with history):
+    {
+      "messages": [
+        {"role": "user", "content": "Setup server on 192.168.1.50"},
+        {"role": "assistant", "content": "I'll help you setup on [IP_0]"},
+        {"role": "user", "content": "Also add 10.0.0.5 to the network"}
+      ],
+      "llm_config": {
+        "api_endpoint": "https://api.anthropic.com/v1/messages",
+        "api_key": "sk-ant-...",
+        "model": "claude-3-sonnet-20240229"
+      }
+    }
+    
+    Response:
+    {
+      "original_messages": [...],
+      "masked_messages": [...],
+      "llm_response": "Response with [IP_0] and [IP_1]",
+      "deanonymized_response": "Response with 192.168.1.50 and 10.0.0.5",
+      "request_id": "uuid",
+      "entities": [...],
+      "shared_mapping": {...}
+    }
+    """
+    import requests
+    
+    # Support both single-turn (text) and multi-turn (messages) formats
+    text = request.get("text")
+    messages = request.get("messages")
+    llm_config = request.get("llm_config", {})
+    
+    if not text and not messages:
+        raise HTTPException(status_code=400, detail="Either 'text' or 'messages' field is required")
+    if not llm_config or not llm_config.get("api_endpoint"):
+        raise HTTPException(status_code=400, detail="llm_config with api_endpoint is required")
+    
+    # Normalize to multi-turn format
+    if text:
+        messages = [{"role": "user", "content": text}]
+        single_turn = True
+    else:
+        single_turn = False
+    
+    # Step 1: Create a shared mapping for entire conversation
+    # This ensures all references to the same entity use the same mask
+    shared_mapping = {}
+    entity_counters = {}
+    all_entities = []
+    
+    # Pass 1: Extract all entities from all messages to build unified mapping
+    for msg in messages:
+        if msg.get("role") == "user":  # Only mask user messages (assistant already has masks)
+            msg_text = msg.get("content", "")
+            entities = _extract_entities(msg_text, "simple")
+            all_entities.extend(entities)
+    
+    # Build unified mapping (same entity = same mask throughout conversation)
+    seen_values = {}
+    for entity in all_entities:
+        entity_type = entity.get("entity", "UNKNOWN")
+        clean_type = entity_type.replace("private_", "").replace("B-", "").replace("I-", "").upper()
+        entity_value = entity.get("word", "")
+        
+        # If we've already masked this exact value, reuse the same mask
+        if entity_value not in seen_values:
+            if clean_type not in entity_counters:
+                entity_counters[clean_type] = 0
+            else:
+                entity_counters[clean_type] += 1
+            
+            var_name = f"[{clean_type}_{entity_counters[clean_type]}]"
+            seen_values[entity_value] = var_name
+            shared_mapping[var_name] = entity_value
+        
+        # Update counters
+        if clean_type not in entity_counters:
+            entity_counters[clean_type] = 0
+    
+    # Step 2: Mask all messages in the conversation
+    masked_messages = []
+    request_id = str(uuid.uuid4())
+    
+    for msg in messages:
+        if msg.get("role") == "user":
+            msg_text = msg.get("content", "")
+            entities = _extract_entities(msg_text, "simple")
+            
+            # Apply unified mapping to this message
+            masked_text = msg_text
+            sorted_entities = sorted(entities, key=lambda x: x.get("start", 0), reverse=True)
+            
+            for entity in sorted_entities:
+                entity_value = entity.get("word", "")
+                if entity_value in seen_values:
+                    var_name = seen_values[entity_value]
+                    start = entity.get("start", 0)
+                    end = entity.get("end", 0)
+                    masked_text = masked_text[:start] + var_name + masked_text[end:]
+            
+            masked_messages.append({"role": "user", "content": masked_text})
+        else:
+            # Assistant messages already have masks (from previous LLM responses)
+            # Pass through as-is
+            masked_messages.append(msg)
+    
+    # Store shared mapping for demask later
+    mappings_store[request_id] = shared_mapping
+    
+    # Step 3: Call LLM with full masked conversation history
+    llm_response = None
+    try:
+        api_endpoint = llm_config.get("api_endpoint")
+        api_key = llm_config.get("api_key")
+        model = llm_config.get("model", "claude-3-sonnet-20240229")
+        
+        # Determine LLM provider and format accordingly
+        if "anthropic.com" in api_endpoint:
+            # Anthropic Claude API
+            response = requests.post(
+                api_endpoint,
+                json={
+                    "model": model,
+                    "messages": masked_messages,
+                    "max_tokens": 1024
+                },
+                headers={
+                    "x-api-key": api_key,
+                    "anthropic-version": "2023-06-01"
+                },
+                timeout=30
+            )
+            response.raise_for_status()
+            llm_response = response.json()["content"][0]["text"]
+        
+        elif "openai.com" in api_endpoint:
+            # OpenAI GPT API
+            response = requests.post(
+                api_endpoint,
+                json={
+                    "model": model,
+                    "messages": masked_messages,
+                    "max_tokens": 1024
+                },
+                headers={"Authorization": f"Bearer {api_key}"},
+                timeout=30
+            )
+            response.raise_for_status()
+            llm_response = response.json()["choices"][0]["message"]["content"]
+        
+        else:
+            # Generic OpenAI-compatible endpoint
+            response = requests.post(
+                api_endpoint,
+                json={
+                    "model": model,
+                    "messages": masked_messages,
+                    "max_tokens": 1024
+                },
+                headers={"Authorization": f"Bearer {api_key}"},
+                timeout=30
+            )
+            response.raise_for_status()
+            llm_response = response.json()["choices"][0]["message"]["content"]
+    
+    except Exception as e:
+        # Clean up mapping if LLM call fails
+        if request_id in mappings_store:
+            del mappings_store[request_id]
+        raise HTTPException(
+            status_code=503,
+            detail=f"LLM request failed: {str(e)}"
+        )
+    
+    # Step 4: Demask the LLM response
+    demask_result = deanonymize_endpoint({
+        "text": llm_response,
+        "request_id": request_id
+    })
+    deanonymized_response = demask_result["text"]
+    
+    # Build response
+    if single_turn:
+        return {
+            "original_text": text,
+            "masked_text": masked_messages[0]["content"],
+            "llm_response": llm_response,
+            "deanonymized_response": deanonymized_response,
+            "request_id": request_id,
+            "entities": all_entities
+        }
+    else:
+        return {
+            "original_messages": messages,
+            "masked_messages": masked_messages,
+            "llm_response": llm_response,
+            "deanonymized_response": deanonymized_response,
+            "request_id": request_id,
+            "entities": all_entities,
+            "shared_mapping": shared_mapping
+        }
+
+
 @app.get("/health")
 def health():
     return {"status": "ok", "model": "openai/privacy-filter"}
