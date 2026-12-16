@@ -2,7 +2,30 @@
 
 ## Overview
 
-The OpenAI Privacy Filter model detects 8 PII categories by default, but does **not** include network-related entities like IP addresses, CIDR blocks, or hostnames. This guide explains how to extend the model to detect these entities through fine-tuning and configuration.
+The OpenAI Privacy Filter model detects 8 PII categories by default, but does **not** include dedicated network-related categories like IP addresses, CIDR blocks, or hostnames. The snap server supplements it with opt-in pattern-based detection; no fine-tuning is needed for the supported network formats. This guide also describes alternative model extensions.
+
+## Built-in Server Detection
+
+After installing the updated runtime component:
+
+```bash
+sudo snap set privacy-filter detect-networks=true ipv4-enabled=true \
+  ipv6-enabled=true cidr-enabled=true hostname-enabled=true mac-address-enabled=true
+sudo snap restart privacy-filter.server
+```
+
+The server validates IPv4/IPv6 candidates, recognizes CIDR prefix lengths,
+and matches dotted or hyphenated ASCII hostnames and colon- or hyphen-separated
+MAC addresses. Single-label names without a hyphen are not inferred from ordinary
+words. Hostname matching is context-independent and may produce false positives.
+Network detection supplements rather than replaces model detections. Overlaps
+are merged to mask the full combined span, and mappings retain the exact original
+text for reversal. Disabling a network switch does not suppress a model detection
+of the same text.
+
+The master `detect-networks` switch and each desired entity switch must be enabled.
+`cidr-enabled` detects both IPv4 and IPv6 CIDRs independently of the bare-address
+switches. Check `/v1/config` after restarting to verify the active settings.
 
 ## Default Detection Capabilities
 
@@ -220,12 +243,12 @@ export PRIVACY_FILTER_MAC_PATTERN='([0-9A-Fa-f]{2}[:-]){5}([0-9A-Fa-f]{2})'
 
 ```bash
 # Set via snap set command
-sudo privacy-filter set detect-networks=true
-sudo privacy-filter set ipv4-enabled=true
-sudo privacy-filter set ipv6-enabled=true
-sudo privacy-filter set cidr-enabled=true
-sudo privacy-filter set hostname-enabled=true
-sudo privacy-filter set mac-address-enabled=true
+sudo snap set privacy-filter detect-networks=true
+sudo snap set privacy-filter ipv4-enabled=true
+sudo snap set privacy-filter ipv6-enabled=true
+sudo snap set privacy-filter cidr-enabled=true
+sudo snap set privacy-filter hostname-enabled=true
+sudo snap set privacy-filter mac-address-enabled=true
 ```
 
 ### Python Client Integration

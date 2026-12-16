@@ -6,4 +6,4 @@ environment:
   - LD_LIBRARY_PATH=$LD_LIBRARY_PATH:$COMPONENT/usr/local/lib
   - LD_LIBRARY_PATH=$LD_LIBRARY_PATH:$COMPONENT/usr/lib/$ARCH_TRIPLET
   # Python path for imported packages
-  - PYTHONPATH=$PYTHONPATH:$COMPONENT/lib/python3.12/site-packages
+  - PYTHONPATH=$PYTHONPATH:$SNAP/usr/lib/python3.12/site-packages

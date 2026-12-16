@@ -5,17 +5,16 @@
 
 port="${1:-9090}"
 
-# Export model path and other environment variables
-export MODEL_PATH="$COMPONENT/model"
-export PYTHONPATH="$PYTHONPATH:$COMPONENT/usr/lib/python3.12/site-packages"
-
 # Start the ONNX Runtime based inference server
 # This runs Python to serve the Privacy Filter model via HTTP
 exec python3 << 'EOF'
 import os
 import json
 import uuid
+import re
+from ipaddress import ip_address
 from pathlib import Path
+import numpy as np
 from fastapi import FastAPI, HTTPException
 from transformers import pipeline
 import uvicorn
@@ -51,11 +50,116 @@ classifier = pipeline(
 # In production, consider Redis or persistent storage
 mappings_store = {}
 
+_IPV4_PATTERN = re.compile(
+    r"(?<![\w.])(?P<address>(?:[0-9]{1,3}\.){3}[0-9]{1,3})"
+    r"(?:/(?P<prefix>[0-9]+))?(?![\w]|\.[\w])"
+)
+_IPV6_PATTERN = re.compile(
+    r"(?<![\w:.%])(?P<address>[0-9a-fA-F]*:[0-9a-fA-F:.]*"
+    r"(?:%[a-zA-Z0-9_.-]+)?)(?:/(?P<prefix>[0-9]+))?(?![\w:%]|\.[\w])"
+)
+_HOST_LABEL = r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?"
+_HOSTNAME_PATTERN = re.compile(
+    rf"(?<![\w.-]){_HOST_LABEL}(?:\.{_HOST_LABEL})*(?![\w-]|\.[\w-])"
+)
+_MAC_PATTERN = re.compile(
+    r"(?<![\w:-])[0-9a-fA-F]{2}(?P<separator>[:-])"
+    r"(?:[0-9a-fA-F]{2}(?P=separator)){4}[0-9a-fA-F]{2}(?![\w:-])"
+)
+
+
+def _network_entities(text: str) -> list:
+    if not config["detect_networks"]:
+        return []
+
+    spans = []
+    for version, pattern, enabled in (
+        (4, _IPV4_PATTERN, config["ipv4_enabled"]),
+        (6, _IPV6_PATTERN, config["ipv6_enabled"]),
+    ):
+        if not enabled and not config["cidr_enabled"]:
+            continue
+        for match in pattern.finditer(text):
+            address = match.group("address").rstrip(".")
+            try:
+                parsed = ip_address(address)
+            except ValueError:
+                continue
+            if parsed.version != version:
+                continue
+            prefix = match.group("prefix")
+            if (
+                config["cidr_enabled"]
+                and prefix is not None
+                and len(prefix) <= 3
+                and int(prefix) <= (32 if version == 4 else 128)
+            ):
+                spans.append(("CIDR", match.start(), match.end()))
+            elif enabled:
+                spans.append(("IP", match.start(), match.start() + len(address)))
+
+    if config["mac_address_enabled"]:
+        spans.extend(
+            ("MAC", match.start(), match.end())
+            for match in _MAC_PATTERN.finditer(text)
+        )
+
+    if config["hostname_enabled"]:
+        for match in _HOSTNAME_PATTERN.finditer(text):
+            hostname = match.group()
+            if (
+                len(hostname) <= 253
+                and ("." in hostname or "-" in hostname)
+                and any(character.isalpha() for character in hostname)
+            ):
+                spans.append(("HOSTNAME", match.start(), match.end()))
+
+    return [
+        {"entity": kind, "word": text[start:end], "score": 1.0, "start": start, "end": end}
+        for kind, start, end in spans
+    ]
+
+
+def _merge_entities(text: str, entities: list) -> list:
+    for entity in entities:
+        start, end = entity.get("start"), entity.get("end")
+        if (
+            not isinstance(start, int)
+            or not isinstance(end, int)
+            or not 0 <= start < end <= len(text)
+        ):
+            raise HTTPException(status_code=500, detail="Invalid detected entity offsets")
+    merged = []
+    for entity in sorted(entities, key=lambda item: (item["start"], -item["end"])):
+        start, end = entity["start"], entity["end"]
+        if merged and start < merged[-1]["end"]:
+            # Mask the union so overlapping detections cannot expose either span.
+            previous = merged[-1]
+            previous["end"] = max(previous["end"], end)
+            previous["word"] = text[previous["start"]:previous["end"]]
+        else:
+            merged.append({**entity, "word": text[start:end]})
+    return merged
+
 
 def _extract_entities(text: str, aggregation_strategy: str = "simple"):
     """Extract PII entities from text"""
     result = classifier(text, aggregation_strategy=aggregation_strategy)
-    return result
+    entities = [
+        {
+            key: value.item() if isinstance(value, np.generic) else value
+            for key, value in entity.items()
+        }
+        for entity in result
+    ]
+    return _merge_entities(text, _network_entities(text) + entities)
+
+
+def _entity_type(entity: dict) -> str:
+    label = entity.get("entity_group", entity.get("entity", "UNKNOWN"))
+    if label.startswith(("B-", "I-", "E-", "S-")):
+        label = label[2:]
+    return label.removeprefix("private_").upper()
 
 
 def _create_mapping(entities: list) -> dict:
@@ -67,10 +171,7 @@ def _create_mapping(entities: list) -> dict:
     entity_counters = {}
     
     for entity in entities:
-        entity_type = entity.get("entity", "UNKNOWN")
-        
-        # Clean entity type (remove prefixes like "private_")
-        clean_type = entity_type.replace("private_", "").replace("B-", "").replace("I-", "").upper()
+        clean_type = _entity_type(entity)
         
         # Count occurrences of this entity type
         if clean_type not in entity_counters:
@@ -98,8 +199,7 @@ def _mask_text_with_mapping(text: str, entities: list, mapping: dict) -> str:
     sorted_entities = sorted(entities, key=lambda x: x.get("start", 0), reverse=True)
     
     for entity in sorted_entities:
-        entity_type = entity.get("entity", "UNKNOWN")
-        clean_type = entity_type.replace("private_", "").replace("B-", "").replace("I-", "").upper()
+        clean_type = _entity_type(entity)
         entity_value = entity.get("word", "")
         
         # Find corresponding variable name in mapping
@@ -136,8 +236,7 @@ def classify_endpoint(request: dict):
     text = request.get("text", "")
     aggregation = request.get("aggregation_strategy", "simple")
     
-    result = classifier(text, aggregation_strategy=aggregation)
-    return result
+    return _extract_entities(text, aggregation)
 
 
 @app.post("/v1/anonymize")
@@ -416,19 +515,21 @@ def query_with_llm(request: dict):
     shared_mapping = {}
     entity_counters = {}
     all_entities = []
+    message_entities = []
     
     # Pass 1: Extract all entities from all messages to build unified mapping
     for msg in messages:
+        entities = []
         if msg.get("role") == "user":  # Only mask user messages (assistant already has masks)
             msg_text = msg.get("content", "")
             entities = _extract_entities(msg_text, "simple")
             all_entities.extend(entities)
+        message_entities.append(entities)
     
     # Build unified mapping (same entity = same mask throughout conversation)
     seen_values = {}
     for entity in all_entities:
-        entity_type = entity.get("entity", "UNKNOWN")
-        clean_type = entity_type.replace("private_", "").replace("B-", "").replace("I-", "").upper()
+        clean_type = _entity_type(entity)
         entity_value = entity.get("word", "")
         
         # If we've already masked this exact value, reuse the same mask
@@ -450,10 +551,9 @@ def query_with_llm(request: dict):
     masked_messages = []
     request_id = str(uuid.uuid4())
     
-    for msg in messages:
+    for msg, entities in zip(messages, message_entities):
         if msg.get("role") == "user":
             msg_text = msg.get("content", "")
-            entities = _extract_entities(msg_text, "simple")
             
             # Apply unified mapping to this message
             masked_text = msg_text

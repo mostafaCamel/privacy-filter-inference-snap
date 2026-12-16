@@ -105,19 +105,27 @@ From your **host machine**:
 
 ```bash
 lxc file push privacy-filter_1.0_amd64.snap privacy-filter-vm/root/
+lxc file push privacy-filter+onnx-runtime.comp privacy-filter-vm/root/
+lxc file push privacy-filter+privacy-filter-model.comp privacy-filter-vm/root/
 ```
 
 Inside the VM:
 
 ```bash
 snap install --dangerous /root/privacy-filter_1.0_amd64.snap
+snap install --dangerous /root/privacy-filter+onnx-runtime.comp
+snap install --dangerous /root/privacy-filter+privacy-filter-model.comp
 
 # Verify
 snap list | grep privacy-filter
+snap components privacy-filter
 snap services privacy-filter
 ```
 
-> **Note**: The snap already includes the Privacy Filter model (~2.8GB) built in, so no separate download needed.
+Build the snap and both components from the current source before transferring
+them. Older component packages may contain only metadata and cannot run the
+server. For local builds the components must be installed manually: engine
+selection cannot download them from the Snap Store.
 
 ---
 
@@ -128,8 +136,9 @@ snap services privacy-filter
 Inside the VM:
 
 ```bash
-# Set to CPU mode (default)
-snap set privacy-filter engine="cpu"
+# Select the CPU engine after both components are installed
+privacy-filter use-engine generic-cpu
+privacy-filter show-engine
 
 # View all options
 snap get privacy-filter
@@ -141,8 +150,8 @@ As of recent updates, Privacy Filter **CAN now store LLM credentials in snap opt
 
 ```bash
 # OPTIONAL: Pre-configure LLM credentials in snap
-snap set privacy-filter llm-endpoint="https://api.anthropic.com/v1/messages"
 snap set privacy-filter llm-api-key="sk-ant-your-actual-key"
+snap set privacy-filter llm-endpoint="https://openrouter.ai/api/v1/chat/completions"
 snap set privacy-filter llm-model="deepseek/deepseek-v4.1-flash-1017"
 
 # Then restart to apply
@@ -164,11 +173,8 @@ See **Part 5** for integration options.
 ### 3.2 Start Privacy Filter daemon
 
 ```bash
-# Start the server
-snap start privacy-filter.server
-
-# Enable auto-start
-snap enable privacy-filter.server
+# Start the server and enable auto-start
+snap start --enable privacy-filter.server
 
 # Check status
 snap services privacy-filter
@@ -193,6 +199,9 @@ sudo snap set privacy-filter ipv6-enabled=true
 sudo snap set privacy-filter cidr-enabled=true
 sudo snap set privacy-filter hostname-enabled=true
 sudo snap set privacy-filter mac-address-enabled=true
+
+snap restart privacy-filter.server
+snap start --enable privacy-filter.server
 ```
 
 **What this enables:**
@@ -213,7 +222,20 @@ snap get privacy-filter
 snap restart privacy-filter.server
 ```
 
-**Note:** Network entity detection uses regex patterns. For best accuracy with your specific infrastructure, see [NETWORK_ENTITY_EXTENSION.md](../NETWORK_ENTITY_EXTENSION.md) for fine-tuning options.
+Network detection supplements the model even when the model misses an address.
+IP candidates are validated with Python's `ipaddress` module. Hostname matching
+covers dotted names (such as `db.prod.internal`) and hyphenated names (such as
+`prod-db-01`); ordinary single-label words are not automatically treated as
+hostnames. Pattern matching is context-independent and can mask non-hostname
+strings that have the same form.
+
+Overlapping detections are merged and their entire combined span is masked.
+Mapping values come from the original text so de-anonymization restores it
+exactly. These rules apply to `/v1/anonymize`, `/v1/token-classification`, and user
+messages processed by `/v1/query`. Detection does not guarantee that all possible
+sensitive data will be found.
+
+See [NETWORK_ENTITY_EXTENSION.md](./NETWORK_ENTITY_EXTENSION.md) for details.
 
 ---
 
@@ -264,49 +286,56 @@ curl -X POST http://localhost:9090/v1/anonymize \
     "[HOSTNAME_0]": "db.prod.internal"
   },
   "entities": [
-    {"entity": "IP", "word": "192.168.1.50", "start": 24, "end": 38, "score": 0.95},
-    {"entity": "HOSTNAME", "word": "db.prod.internal", "start": 40, "end": 56, "score": 0.92},
-    {"entity": "IP", "word": "10.0.0.5", "start": 73, "end": 81, "score": 0.95},
-    {"entity": "CIDR", "word": "10.0.0.0/8", "start": 94, "end": 104, "score": 0.93}
+    {"entity": "IP", "word": "192.168.1.50", "start": 19, "end": 31, "score": 1.0},
+    {"entity": "HOSTNAME", "word": "db.prod.internal", "start": 33, "end": 49, "score": 1.0},
+    {"entity": "IP", "word": "10.0.0.5", "start": 71, "end": 79, "score": 1.0},
+    {"entity": "CIDR", "word": "10.0.0.0/8", "start": 91, "end": 101, "score": 1.0}
   ]
 }
 ```
 
 ### 4.3 Test de-anonymization endpoint
 
+Use the same input as section 4.2 and capture the actual response. The request ID
+is generated for each request; do not use the example UUID literally.
+
 ```bash
-# Step 1: Save the request_id from the previous response
-REQUEST_ID="550e8400-e29b-41d4-a716-446655440000"
-
-# Or extract it from the mask response:
-MASK_RESPONSE=$(curl -s -X POST http://localhost:9090/v1/anonymize \
+# Step 1: Mask the full example and save its response
+MASK_RESPONSE=$(curl -fsS -X POST http://localhost:9090/v1/anonymize \
   -H "Content-Type: application/json" \
-  -d '{"text": "Database on 192.168.1.50", "aggregation_strategy": "simple"}')
+  -d '{
+    "text": "Database server at 192.168.1.50 (db.prod.internal) is down. Also check 10.0.0.5 on network 10.0.0.0/8",
+    "aggregation_strategy": "simple"
+  }')
 
-REQUEST_ID=$(echo "$MASK_RESPONSE" | jq -r '.request_id')
-echo "Request ID: $REQUEST_ID"
+printf '%s\n' "$MASK_RESPONSE" | jq .
 
-# Step 2: De-mask the response using that request_id
-curl -X POST http://localhost:9090/v1/deanonymize \
-  -H "Content-Type: application/json" \
-  -d "{
-    \"text\": \"To fix the issue on [IP_0], SSH into [HOSTNAME_0] and check /var/log\",
-    \"request_id\": \"$REQUEST_ID\"
-  }" | jq .
+# Step 2: Restore the returned masked text using its matching request ID
+printf '%s\n' "$MASK_RESPONSE" \
+  | jq '{text: .masked_text, request_id: .request_id}' \
+  | curl -fsS -X POST http://localhost:9090/v1/deanonymize \
+      -H "Content-Type: application/json" \
+      --data-binary @- \
+  | jq .
 ```
 
-**Expected Response:**
+**Expected Response** (with the actual request ID from Step 1):
 
 ```json
 {
-  "text": "To fix the issue on 192.168.1.50, SSH into db.prod.internal and check /var/log",
+  "text": "Database server at 192.168.1.50 (db.prod.internal) is down. Also check 10.0.0.5 on network 10.0.0.0/8",
   "mapping": {
     "[IP_0]": "192.168.1.50",
+    "[IP_1]": "10.0.0.5",
+    "[CIDR_0]": "10.0.0.0/8",
     "[HOSTNAME_0]": "db.prod.internal"
   },
   "request_id": "550e8400-e29b-41d4-a716-446655440000"
 }
 ```
+
+Mappings are stored in server memory. Run both steps against the same running
+server without restarting it between requests.
 
 ---
 
@@ -1121,11 +1150,49 @@ ls -lh /root/.cache/huggingface/hub/models--openai--privacy-filter/
 
 ### LLM endpoint error
 
+If logs show `ModuleNotFoundError: No module named 'requests'`, the installed
+snap is missing the HTTP client used by `/v1/query`. Rebuild and reinstall the
+main snap with the updated `onnx-dependencies` part; updating only the runtime
+component does not install this dependency. Then restart the server. Installing
+`requests` in the VM's host Python does not add it to the confined snap.
+
+OpenRouter uses the generic OpenAI-compatible request path:
+
+```bash
+snap set privacy-filter llm-endpoint="https://openrouter.ai/api/v1/chat/completions"
+snap set privacy-filter llm-model="<your available OpenRouter model ID>"
+snap restart privacy-filter.server
+```
+
+Set `llm-api-key` to your OpenRouter key as well. A missing `requests` module
+fails before any provider request, so it does not establish whether the key
+or model ID is valid.
+
 Check snap logs and LLM API key:
 
 ```bash
 snap logs privacy-filter.server | grep -i "llm\|error\|exception"
 ```
+
+### HTTP 500 with a NumPy serialization error
+
+If logs report `'numpy.float32' object is not iterable` in FastAPI's
+`jsonable_encoder`, inference has returned but response serialization failed.
+The server must convert NumPy scalar scores and offsets to native Python values.
+Rebuild and reinstall the updated `onnx-runtime` component, then restart
+`privacy-filter.server`. A restart without the updated component will not fix
+this error. This error does not explain slow first-request inference.
+
+### UNKNOWN placeholders or partially masked addresses
+
+Aggregated Transformers results use `entity_group` rather than `entity`.
+The updated server reads both formats to produce correctly named placeholders.
+With network detection disabled, a model span containing only `.` will still mask
+only that character. Enable `detect-networks` and the desired entity switches
+from Part 3.3, reinstall the updated runtime component, and restart the service.
+The network detector then identifies the complete supported address or hostname
+and merges it with any overlapping model span. Inspect the actual output before
+using it in an anonymization pipeline.
 
 ### Request fails midway
 

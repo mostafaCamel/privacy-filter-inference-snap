@@ -62,6 +62,7 @@ parts:
         pydantic>=2.0 \
         uvicorn \
         fastapi \
+        requests \
         aiofiles \
         python-multipart \
         pydantic-settings
@@ -71,8 +72,8 @@ parts:
     plugin: dump
     source: components
     organize:
-      "onnx-runtime": "component/onnx-runtime"
-      "privacy-filter-model": "component/privacy-filter-model"
+      "onnx-runtime/*": "(component/onnx-runtime)/"
+      "privacy-filter-model/*": "(component/privacy-filter-model)/"
 
   # Engines configuration
   engines:
